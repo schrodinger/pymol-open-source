@@ -1116,7 +1116,8 @@ static CGO* ObjectMeshRenderImpl(
         ms->shaderUnitCellCGO.reset();
       }
 
-      if (!ms->shaderCGO) {
+      if (!ms->shaderCGO || returnCGO) {
+        // returnCGO will return the pre-optimized CGO for serialization.
         auto cgo = ObjectMeshCGOGenerate(I, ms, info, returnCGO, mesh_as_cylinders);
         if (returnCGO) {
           return cgo;
