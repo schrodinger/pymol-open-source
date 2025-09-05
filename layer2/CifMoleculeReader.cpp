@@ -1281,6 +1281,55 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
 }
 
 /**
+ * Reads local QA metrics from a CIF file and sets them as a 'plddt'
+ * atom property.
+ * @param G A pointer to the global PyMOL state object.
+ * @param data A pointer to the parsed CIF data containing the QA metrics.
+ * @param  atInfo A reference to the molecule's atom information array.
+ * The 'plddt' property will be set on the atoms within this array.
+ * @return True if the CIF arrays were found and processed, false
+ * otherwise.
+ */
+pymol::Result<bool> read_ma_qa_metric_local(PyMOLGlobals* G,
+    const pymol::cif_data* data, pymol::vla<AtomInfoType>& atInfo)
+{
+  auto* arr_asym_id = data->get_arr("_ma_qa_metric_local.label_asym_id");
+  auto* arr_seq_id = data->get_arr("_ma_qa_metric_local.label_seq_id");
+  auto* arr_metric_value = data->get_arr("_ma_qa_metric_local.metric_value");
+  if (!arr_asym_id || !arr_seq_id || !arr_metric_value) {
+    return false;
+  }
+
+  using ResidueKey = std::pair<lexborrow_t, int>;
+  std::map<ResidueKey, std::vector<int>> residue_map;
+
+  for (int i = 0; i < atInfo.size(); ++i) {
+    const AtomInfoType* ai = atInfo.data() + i;
+    residue_map[ResidueKey(ai->chain, ai->temp1)].push_back(i);
+  }
+
+  pymol::GIL_Ensure gil;
+  for (int i = 0; i < arr_metric_value->size(); i++) {
+    const lexborrow_t chain = LexBorrow(G, arr_asym_id->as_s(i));
+    const int resv = arr_seq_id->as_i(i);
+    const float metric_value = arr_metric_value->as_f(i);
+
+    ResidueKey key(chain, resv);
+    auto it = residue_map.find(key);
+    if (it != residue_map.end()) {
+      const std::vector<int>& atom_indices = it->second;
+      for (auto atmIdx : atom_indices) {
+        auto& ai = atInfo[atmIdx];
+        PropertyCheckUniqueID(G, &ai);
+        PropertySet(G, ai.prop_id, "plddt",
+            PyFloat_FromDouble(metric_value));
+      }
+    }
+  }
+  return true;
+}
+
+/**
  * Update `info` with entity polymer information
  */
 static bool read_entity_poly(PyMOLGlobals * G, const pymol::cif_data * data, CifContentInfo &info) {
@@ -2161,6 +2210,8 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   // read coordsets from datablock
   if ((csets = read_atom_site(
            G, datablock, &I->AtomInfo, info, I->DiscreteFlag, quiet))) {
+    // plddt 
+    read_ma_qa_metric_local(G, datablock, I->AtomInfo);
     // anisou
     read_atom_site_aniso(G, datablock, I->AtomInfo);
 

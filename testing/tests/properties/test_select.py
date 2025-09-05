@@ -66,3 +66,10 @@ class TestProperties(testing.PyMOLTestCase):
         ]
         self.assertEqual(counts[0], 2)
         self.assertEqual(counts[1], 2)
+    
+    def testPlddt(self):
+        cmd.load('qa_tester.cif')
+        cmd.select('sele', 'p.plddt > 90')
+        count = cmd.count_atoms('sele')
+        self.assertEqual(count, 3844)
+
