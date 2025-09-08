@@ -566,3 +566,9 @@ class TestViewing(testing.PyMOLTestCase):
         cmd.set_color(longname, [0xFF, 0xFF, 0x00])
         cmd.color(longname)
         self.assertImageHasColor('yellow')
+
+        hex_color_blue = "0xFF00FF"
+        magenta_name = 'test_magenta'
+        cmd.set_color(magenta_name, hex_color_blue)
+        cmd.color(magenta_name)
+        self.assertImageHasColor('magenta')

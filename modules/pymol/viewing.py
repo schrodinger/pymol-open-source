@@ -2190,6 +2190,12 @@ PYMOL API
     cmd.set_color(string name, list-of-numbers rgb, int mode )
 
         '''
+
+        if isinstance(rgb, str) and len(rgb) == 8 and rgb.startswith('0x'):
+            def hex_to_rgb(hex):
+                return [int(hex[i:i + 2], 16) / 255.0 for i in (2, 4, 6)]
+            rgb = hex_to_rgb(rgb)
+
         if isinstance(rgb, (str, bytes)):
             rgb = safe_list_eval(rgb)
 
