@@ -79,6 +79,16 @@ class TestImporting(testing.PyMOLTestCase):
             self.assertItemsEqual(cmd.get_names(), names)
             self.assertEqual(cmd.get_type('1avy_2fofc'), 'object:map')
 
+    @testing.requires('network')
+    def testFetchEmd(self):
+        with testing.mkdtemp() as fetch_path:
+            cmd.set('fetch_path', fetch_path)
+
+            cmd.fetch('0408', type='emd')
+            names = ['emd_0408']
+            self.assertItemsEqual(cmd.get_names(), names)
+            self.assertEqual(cmd.get_type('emd_0408'), 'object:map')
+
     def testFetchLocal(self):
         try:
             import urllib.parse as urlparse
