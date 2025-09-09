@@ -591,6 +591,7 @@ all_colors_list = [
         ('983', 'yelloworange'),
         ('760', 'olive'),
         ('551', 'deepolive'),
+        ('232', 'af_orange'),
     ]),
     ('tints', [
         ('976', 'wheat'),
@@ -657,9 +658,20 @@ def slice_color(self_cmd, sele):
     return colorramps(self_cmd, expr)
 
 def color_auto(self_cmd, sele):
+    self_cmd.set_color("af_blue", [0.051, 0.341, 0.827])
+    self_cmd.set_color("af_cyan", [0.416, 0.796, 0.945])
+    self_cmd.set_color("af_yellow", [0.996, 0.851, 0.212])
+    self_cmd.set_color("af_orange", [0.992, 0.490, 0.302])
+
+
     return [
         [ 2, 'Auto'     ,''                               ],
         [ 1, 'elem C', 'cmd.color("auto","('+sele+') and elem C")' ],
+        [ 0, ''                                , ''                 ],
+        [ 1, 'AlphaFold', 'cmd.color("af_blue", "('+sele+') and b < 100"); '
+        'cmd.color("af_cyan", "('+sele+') and b < 90"); '
+        'cmd.color("af_yellow", "('+sele+') and b < 70"); '
+        'cmd.color("af_orange", "('+sele+') and b < 50")' ],
         [ 0, ''                                , ''                 ],
         [ 1, 'all','cmd.color("auto","'+sele+'")' ],
         [ 0, ''                                , ''                 ],

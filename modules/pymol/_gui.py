@@ -12,6 +12,7 @@ class PyMOLDesktopGUI(object):
     file_open = None
     file_autoload_mtz = None
     file_fetch_pdb = None
+    file_fetch_af = None
     session_save = None
     session_save_as = None
     file_save = None
@@ -41,6 +42,7 @@ class PyMOLDesktopGUI(object):
     show_about = None
     shortcut_menu_edit_dialog = None
     scene_panel_dialog = None
+    launch_pae_map = None
 
     def new_window(self, extra_argv=()):
         import pymol
@@ -89,6 +91,7 @@ class PyMOLDesktopGUI(object):
                 ('command', 'Open...',                      self.file_open),
                 ('open_recent_menu',),
                 ('command', 'Get PDB...',                   self.file_fetch_pdb),
+                ('command', 'Get AlphaFold...',             self.file_fetch_af),
                 ('separator',),
                 ('command', 'Save Session',                 self.session_save),
                 ('command', 'Save Session As...',           self.session_save_as),

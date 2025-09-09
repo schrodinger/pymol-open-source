@@ -2191,6 +2191,9 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
 
   // title "echo tag"
   const char * title = datablock->get_opt("_struct.title")->as_s();
+  if (!title[0]) {
+    title = datablock->get_opt("_entity.pdbx_description")->as_s();
+  }
   if (!quiet && title[0] &&
       strstr(SettingGetGlobal_s(G, cSetting_pdb_echo_tags), "TITLE")) {
     PRINTFB(G, FB_ObjectMolecule, FB_Details)

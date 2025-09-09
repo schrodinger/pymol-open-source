@@ -25,6 +25,7 @@ from .importing import \
       read_pdbstr,        \
       read_xplorstr,      \
       fetch,              \
+      fetch_af,           \
       set_session,        \
       space
 
