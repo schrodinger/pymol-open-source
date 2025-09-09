@@ -1441,10 +1441,15 @@ NOTES
         cmd.set_color("af_yellow", [0.996, 0.851, 0.212])
         cmd.set_color("af_orange", [0.992, 0.490, 0.302])
 
-        cmd.color("af_blue", f"model {name} and b < 100")
-        cmd.color("af_cyan", f"model {name} and b < 90")
-        cmd.color("af_yellow", f"model {name} and b < 70")
-        cmd.color("af_orange", f"model {name} and b < 50")
+        if cmd.count_atoms(f"{name} and p.plddt > 0") != 0:
+            selector = "p.plddt"
+        else: 
+            selector = "b"
+            colorprinting.warning(f'pLDDT loaded from b-factor')
+        cmd.color("af_blue", f"model {name} and {selector} < 100")
+        cmd.color("af_cyan", f"model {name} and {selector} < 90")
+        cmd.color("af_yellow", f"model {name} and {selector} < 70")
+        cmd.color("af_orange", f"model {name} and {selector} < 50")
     
     def _fetch_af(code, name, state, finish, zoom, type, path,
             file, quiet, coloring, pae, _self=cmd):
