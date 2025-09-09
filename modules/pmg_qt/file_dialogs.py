@@ -587,8 +587,8 @@ def file_fetch_af(parent):
             target = form.align_with.currentText()
             mobile = get_name(form.input_name)
             if mobile == '':
-                mobile = code
-            command += f'\nalign {target}, {mobile}'
+                mobile = f', {code}'
+            command += f'\nalign {target}{mobile}'
         
         filters = []
         lower_bound_text = form.lower_bound.cleanText()

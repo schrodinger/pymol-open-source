@@ -68,8 +68,8 @@ class PAEViewer(QtWidgets.QWidget):
         self.view.doubleclick.connect(self._resetView)
         self.view.hovered.connect(self._onMapHovered)
 
-        self.view.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.view.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.view.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self.pixmap_item = QtWidgets.QGraphicsPixmapItem()
         self.scene.addItem(self.pixmap_item)
@@ -164,7 +164,7 @@ class PAEViewer(QtWidgets.QWidget):
         disp_x = int(clamped_x)
         disp_y = int(clamped_y)
 
-        global_pos = self.view.mapToGlobal(self.view.mapFromScene(pos))
+        global_pos = self.view.mapToGlobal(self.view.mapFromScene(QtCore.QPointF(pos)))
         tooltip_text = f"{disp_x}, {disp_y}"
         QtWidgets.QToolTip.showText(global_pos, tooltip_text, self.view)
 
@@ -178,7 +178,7 @@ class PAEViewer(QtWidgets.QWidget):
         :param pos: The position of the cursor in scene coordinates.
         """
         self.view.setDragMode(QtWidgets.QGraphicsView.DragMode.NoDrag)
-        self.drag_start_pos = pos
+        self.drag_start_pos = QtCore.QPointF(pos)
         rect = QtCore.QRectF(self.drag_start_pos, self.drag_start_pos)
         self.selection_rect_item.setRect(rect)
         self.selection_rect_item.show()
@@ -206,15 +206,12 @@ class PAEViewer(QtWidgets.QWidget):
         :param pos: The current position of the cursor in scene coordinates.
         """
         if self.drag_start_pos:
-            x = pos.x()
-            y = pos.y()
+            clamped_x = clamp(pos.x(), int(self.left*self.scalar), int(self.right*self.scalar))
+            clamped_y = clamp(pos.y(), int(self.top*self.scalar), int(self.bot*self.scalar))
 
-            clamped_x = clamp(x, int(self.left*self.scalar), int(self.right*self.scalar))
-            clamped_y = clamp(y, int(self.top*self.scalar), int(self.bot*self.scalar))
+            newPos = QtCore.QPointF(clamped_x, clamped_y)
 
-            newPos = QtCore.QPointF(clamped_x, clamped_y).toPoint()
-
-            rect = QtCore.QRectF(self.drag_start_pos, newPos).normalized()
+            rect = QtCore.QRectF(QtCore.QPointF(self.drag_start_pos), newPos).normalized()
             self.selection_rect_item.setRect(rect)
         self.wasSelected += 1
 
