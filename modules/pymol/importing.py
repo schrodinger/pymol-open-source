@@ -19,6 +19,7 @@ if True:
     import sys
     import copy
     import pymol
+    import json
     cmd = sys.modules["pymol.cmd"]
     from . import selector
     from . import colorprinting
@@ -1407,6 +1408,257 @@ NOTES
                 _self.unblock_flush()
         return r
 
+    def path_has_any_file(path, type_preferences, code):
+        """
+        Checks if a directory is free of specific file types for a given code.
+
+        :param path: The directory path to check.
+        :type path: str
+        :param type_preferences: A list of file extensions to look for (e.g., ['pdb', 'cif']).
+        :type type_preferences: list[str]
+        :param code: The base name used to construct the filenames.
+        :type code: str
+        :return: file name if none of the specified files exist, empty string if at least one file is found.
+        :rtype: string
+        """
+        for current_type in type_preferences:
+                file = os.path.join(path, f'{code}_af.{current_type}')
+                if os.path.exists(file):
+                    return file
+        return ''
+    
+    def _alphafold_color(name):
+        """
+        Color newly loaded object according to plddt with alpha fold standard colors
+
+        :param name: object name
+        :type name: str
+        :return: none
+        """
+
+        cmd.set_color("af_blue", [0.051, 0.341, 0.827])
+        cmd.set_color("af_cyan", [0.416, 0.796, 0.945])
+        cmd.set_color("af_yellow", [0.996, 0.851, 0.212])
+        cmd.set_color("af_orange", [0.992, 0.490, 0.302])
+
+        cmd.color("af_blue", f"model {name} and b < 100")
+        cmd.color("af_cyan", f"model {name} and b < 90")
+        cmd.color("af_yellow", f"model {name} and b < 70")
+        cmd.color("af_orange", f"model {name} and b < 50")
+    
+    def _fetch_af(code, name, state, finish, zoom, type, path,
+            file, quiet, coloring, pae, _self=cmd):
+        """
+        Uses Alpha Fold API to fetch a single Alpha Fold structural prediction by uniprot ID and saves to default
+        or specified path and loads file into pymol. Does not include parameter validation or undo capability.
+        Recommended use of fetch_af for complete retrieval. 
+
+        :param args: Positional arguments to pass to the `_fetch_af` method (see `fetch_af`).
+        :param kwargs: Keyword arguments to pass to the `_fetch_af` method (see `fetch_af`).
+        """
+        
+        r = DEFAULT_ERROR
+        
+        uniprot_regex = r"^[OPQopq][0-9][a-zA-Z0-9]{3}[0-9]|[A-NR-Za-nr-z][0-9]([A-Za-z][A-Za-z0-9]{2}[0-9]){1,2}$"
+        if not re.fullmatch(uniprot_regex, code):
+            return colorprinting.error(f'Error-fetch_af: {code} is not a valid uniprot id')
+        
+        mmciflike = ['mmcif', 'cif', 'cc']
+        pdblike = ['pdb', 'bio']
+
+        if type == '': 
+            type_preferences = ['cif', 'bcif', 'pdb']
+        elif type in mmciflike:
+            type_preferences = ['cif']
+        elif type in pdblike:
+            type_preferences = ['pdb']
+        elif type in ('bcif'):
+            type_preferences = ['bcif']
+        else:
+            return colorprinting.error ('Invalid type requested')   
+        
+        # check if feature needs to be fetched or if it is already saved to computer
+        file = path_has_any_file(path, type_preferences, code)
+        
+        # file types fetched from AF will be in the following preference order mmcif > bcif > pdb
+        # bioType is the string representation of the type
+
+        contents = None
+
+        if file == '':
+            url = f"https://alphafold.ebi.ac.uk/api/prediction/{code}"
+            try:
+                data = json.loads(_self.file_read(url))
+            except pymol.CmdException:
+                return colorprinting.error('Network failed to connect. Please check internet connection')
+
+            except Exception as err:
+                return colorprinting.error('UniProt Request Failed: ' + str(err))
+            
+            if len(data) != 0:
+                local_mol_obtained = False
+
+                for curr_type in type_preferences:
+                    url_to_fetch = None
+                    current_file_extension = ''
+                    if curr_type in ('bcif', 'cif', 'pdb'):
+                        url_to_fetch = data[0].get(f'{curr_type}Url')
+                        current_file_extension = curr_type
+
+                    if url_to_fetch:
+                        try:
+                            localMol = _self.file_read(url_to_fetch)
+
+                            file = os.path.join(path, f'{code}_af.{current_file_extension}')
+                            local_mol_obtained = True
+                            type = curr_type
+                            break 
+                        except pymol.CmdException as err:
+                            colorprinting.warning(f'{curr_type} file could not be retrieved: {err}')
+                        except Exception as err:
+                            colorprinting.warning(f'An unexpected error occurred fetching {curr_type} file: {err}')
+                    elif len(type_preferences) > 1: 
+                        colorprinting.warning(f"No data found for type '{curr_type}'. Trying other file types.")
+
+                if not local_mol_obtained:
+                    colorprinting.error('Unable to open any file types from AlphaFold API.')
+                    return DEFAULT_ERROR
+
+            #write file to path
+            try:
+                with open(file, 'wb') as fobj:
+                    fobj.write(localMol)
+            except IOError as e:
+                colorprinting.warning(f'Warning: Cannot write to "{file}": {e}')
+
+        if os.path.exists(file):
+            #set non-relevant values that partain to multi chain or multi structure  to default values
+            discrete = -1 
+            multiplex = -2
+
+            r = _self.load(file, name, state, '',
+                    finish, discrete, quiet, multiplex, zoom)
+            if (coloring == 1):
+                _alphafold_color(name)
+            
+            if (pae == 1):
+                from pymol import gui
+                qt_window = gui.get_qtwindow()
+                if qt_window:
+                    cmd._call_in_gui_thread(
+                        lambda: qt_window.show_pae_panel(uniprot_code=code, name=name)
+                    )
+                else:
+                    colorprinting.warning("Warning: GUI not running, cannot show PAE panel.")
+
+        if not _self.is_error(r):
+            return name
+        colorprinting.error(" Error-fetch_af: unable to load '%s'." % code)
+        return DEFAULT_ERROR
+    
+
+    def _multifetch_af(code,name,state,finish,zoom,type,  path,file,quiet, coloring, pae, _self):
+        """
+        Processes input when multiple different uniprot structures are passed into fetch_af and 
+        individually feeds them into _fetch_af to complete the retrieval process.
+
+        :param args: Positional arguments to pass to the `_fetch_af` method.
+        :param kwargs: Keyword arguments to pass to the `_fetch_af` method.
+        """
+        import string
+        r = DEFAULT_SUCCESS
+        code_list = code.split()
+        name = name.strip()
+
+        all_type = type
+        for obj_code in code_list:
+            obj_name = name
+            type = all_type
+
+            if not type: 
+                type = ''
+
+            if not obj_name: 
+                obj_name = obj_code    
+       
+            obj_name = _self.get_legal_name(obj_name)
+
+            r = _fetch_af(obj_code, obj_name, state, finish, zoom, type, path, file, quiet, coloring, pae, _self)
+            
+        return r
+    
+    def fetch_af(code, name='', state=0, finish=1, zoom=-1, 
+                type='', async_=0, path='', file=None, quiet=1, coloring = 1, pae=1, _self=cmd, **kwargs):
+
+        """
+DESCRIPTION
+    "fetch_af" downloads a file from the AlphaFold Protein Structure Database. 
+    
+USAGE
+
+    fetch_af code [, name [, state [, finish [, zoom [, type [, async [, path
+    [, file [, quiet [, coloring [, pae [, _self ]]]]]]]]]]]]]
+
+ARGUMENTS
+
+    code = str: single uniprot identifier
+    name = str: object name
+    state = int: object state
+    finish = int: perform (1) or defer (0) post-processing of structure after load
+    zoom = int: zoom to new loaded object
+    type = str: fofc, 2fofc, pdb, pdb1, ... 
+    async_ = int {0/1}: download in the background and do not block the PyMOL command line 
+    path = str: fetch_path 
+    file = str or file: file name or open file handle.  
+    quiet = int {default = -1}: suppress chatter (default is yes)
+    coloring = int {default = 1} color according to plddt
+    pae = int {default = 1}: loads PAE data as a map if set to 1, does not load PAE data if set to 0.
+    _self = function object specifier. default cmd
+    **kwargs = any misc args – will raise an error
+   
+
+PYMOL API
+
+    cmd.fetch_af(string code, string name, int state, init finish,
+            int zoom, string type, int async, string path, string file, int quiet, int coloring, int pae)
+              
+NOTES
+
+    When running in interactive mode, the fetch_af command loads
+    structures asyncronously by default, meaning that the next command
+    may get executed before the structures have been loaded.  If you
+    need synchronous behavior in order to insure that all structures
+    are loaded before the next command is executed, please provide the
+    optional argument "async=0".
+
+    Fetch_af requires a direct connection to the internet if the file is not alraedy on the computer and thus may
+    not work behind certain types of network firewalls.
+    
+        """
+        state, finish, zoom, coloring, pae = int(state), int(finish), int(zoom), int (coloring), int (pae)
+        async_, quiet = int(kwargs.pop('async', async_)), int(quiet)
+
+        if kwargs:
+            raise pymol.CmdException('unknown argument: ' + ', '.join(kwargs))
+
+        r = DEFAULT_SUCCESS
+        if not path:
+            # blank paths need to be reset to '.'
+            path = _self.get('fetch_path') or '.'
+        if async_ < 0: # by default, run asynch when interactive, sync when not
+            async_ = not quiet
+        args = (code, name, state, finish, zoom, type, path, file, quiet, coloring, pae,_self)
+        kwargs = { '_self' : _self }
+        if async_:
+            _self.async_(_multifetch_af, *args, **kwargs)
+        else:
+            try:
+                _self.block_flush()
+                r = _multifetch_af(*args)
+            finally:
+                _self.unblock_flush()
+        return r
+    
     def load_coordset(coords, object, state=0, quiet=1, *, _self=cmd):
         '''
 DESCRIPTION

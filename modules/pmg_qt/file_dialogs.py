@@ -1,6 +1,7 @@
 import os
 import sys
 import pymol
+import re
 
 from pymol.Qt import QtGui, QtCore, QtWidgets
 from pymol.Qt.utils import getSaveFileNameWithExt, AsyncFunc
@@ -10,7 +11,8 @@ import urllib.request as urllib
 
 
 def _get_cms_traj_file(fname):
-    """For a .cms file, get the filename of the corresponding trajectory file.
+    """
+    For a .cms file, get the filename of the corresponding trajectory file.
     Return None if no such trajecotry file is found.
     """
     candidates = []
@@ -514,6 +516,126 @@ def file_fetch_pdb(parent):
 
     update_output_command()
     form._dialog.show()
+
+
+def file_fetch_af(parent):
+    """
+    Fetch a structure from AlphaFold DB via a GUI dialog.
+
+    This function opens a dialog for the user to enter a UniProt ID and
+    an optional object name for the new structure. It allows for file-type
+    selection and can automatically align the fetched structure with a
+    user-selected object in the viewport.
+
+    Accessed from the top menu bar.
+
+    :param parent: The parent widget for the GUI dialog.
+    """
+    form = parent.load_form('fetch_af')
+    parent._fetch_instance = form
+    
+    #0 to 100 upper bounds
+    form.upper_bound.setMaximum(100)
+    form.lower_bound.setMaximum(100)
+    form.upper_bound.setMinimum(0)
+    form.lower_bound.setMinimum(0)
+    form.plddt_color.setChecked(True)
+    form.input_check_pae.setChecked(True) 
+
+    def update_objects_list():
+        object_list = [''] + parent.cmd.get_names_of_type("object:molecule")
+        drop_down_list = [form.align_with.itemText(i) for i in range(form.align_with.count())]
+
+        if object_list != drop_down_list:
+            form.align_with.clear()
+            form.align_with.addItems(object_list)
+            form.align_with.setEditable(False)
+
+    #format that all uniprot ids follow
+    uniprot_regex = r"^[OPQopq][0-9][a-zA-Z0-9]{3}[0-9]|[A-NR-Za-nr-z][0-9]([A-Za-z][A-Za-z0-9]{2}[0-9]){1,2}$"
+    
+    #generate command that sends to pymol commandline based off of user selections
+    def get_command(*args):
+        code = form.input_code.text()
+        if not re.fullmatch(uniprot_regex, form.input_code.text()):
+            return ''
+
+        def get_name(w):
+            name = w.text()
+            if name:
+                return ', ' + name
+            return ''
+        
+        def get_type():
+            type = form.input_type.currentText()
+            if len(type) > 0:
+                return ', type=' + type
+            return ''
+        
+        def get_pae():
+            checked_val = int(form.input_check_pae.isChecked())
+            return f', pae={checked_val}'
+            
+        def get_color():
+            checked_val = int(form.plddt_color.isChecked())
+            return f', coloring={checked_val}'
+        
+        if form.input_check_uniprot.isChecked():
+            command = f'fetch_af {code}{get_name(form.input_name)}{get_type()}{get_color()}{get_pae()}' 
+
+        if form.align_with.currentText() != '':
+            target = form.align_with.currentText()
+            mobile = get_name(form.input_name)
+            if mobile == '':
+                mobile = code
+            command += f'\nalign {target}, {mobile}'
+        
+        filters = []
+        lower_bound_text = form.lower_bound.cleanText()
+        upper_bound_text = form.upper_bound.cleanText()
+        if lower_bound_text:
+            filters.append(f'b > {lower_bound_text}')
+        if upper_bound_text:
+            filters.append(f'b < {upper_bound_text}')
+        if filters:
+            command += '\nselect ' + ' and '.join(filters)
+        return command
+
+    def update_output_command(*args):
+        update_objects_list()
+        form.output_command.setText(get_command())
+
+    #actions for when uniprot code entered is changed
+    def code_changed():
+        form.input_type.clear()
+        form.input_type.addItems(['','mmcif', 'bcif', 'pdb'])
+        form.input_type.setEditable(False)
+        form.upper_bound.clear()
+        form.lower_bound.clear()
+        update_output_command()
+
+    def run():
+        if not re.fullmatch(uniprot_regex, form.input_code.text()):
+            QtWidgets.QMessageBox.warning(parent, "Error", "Need valid UniProt code")
+            return
+        
+        parent.cmd.do(get_command())
+        form._dialog.close()
+
+    # hook up events
+    form.input_code.textChanged.connect(code_changed)
+    form.input_type.currentTextChanged.connect(update_output_command)
+    form.plddt_color.stateChanged.connect(update_output_command)
+    form.align_with.currentTextChanged.connect(update_output_command)
+    form.input_name.textChanged.connect(update_output_command)
+    form.lower_bound.valueChanged.connect(update_output_command)
+    form.upper_bound.valueChanged.connect(update_output_command)
+    form.input_check_uniprot.stateChanged.connect(update_output_command)
+    form.input_check_pae.stateChanged.connect(update_output_command)
+    form.button_ok.clicked.connect(run)
+
+    update_output_command()
+    form._dialog.show()    
 
 
 def file_save(parent):

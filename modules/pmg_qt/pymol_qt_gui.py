@@ -22,6 +22,7 @@ from .pymol_gl_widget import PyMOLGLWidget
 from . import keymapping
 
 from pmg_qt import properties_dialog, file_dialogs
+from pmg_qt.pae_map import launch_pae_viewer
 
 Qt = QtCore.Qt
 QFileDialog = QtWidgets.QFileDialog
@@ -37,6 +38,7 @@ class PyMOLQtGUI(QtWidgets.QMainWindow, pymol._gui.PyMOLDesktopGUI):
             load_dialog,
             load_mae_dialog,
             file_fetch_pdb,
+            file_fetch_af,
             file_save_png,
             file_save_mpeg,
             file_save_map,
@@ -59,6 +61,28 @@ class PyMOLQtGUI(QtWidgets.QMainWindow, pymol._gui.PyMOLDesktopGUI):
     # for thread-safe viewport command
     viewportsignal = QtCore.Signal(int, int)
 
+    def show_pae_panel(self, uniprot_code, name):
+        """
+        Launches or raises the PAE viewer panel for a given UniProt ID.
+        This method is designed to be called safely from the GUI thread.
+        """
+        # If window already exists for this code, just show it
+        if uniprot_code in self._pae_windows and self._pae_windows[uniprot_code]:
+            window = self._pae_windows[uniprot_code]
+            if window:
+                window.activateWindow()
+                window.raise_()
+                return
+
+        # Otherwise, create a new PAE viewer window
+        # We pass `self` as the parent to ensure it's part of the main app
+        try:
+            window, _ = launch_pae_viewer(uniprot_code, name, parent=self)
+            self._pae_windows[uniprot_code] = window
+        except Exception as e:
+            print(f"Error launching PAE Viewer for {uniprot_code}: {e}")
+            colorprinting.error(f"Could not generate PAE plot for {uniprot_code}.")
+    
     def pymolviewport(self, w, h):
         cw, ch = self.cmd.get_viewport()
         pw = self.pymolwidget
@@ -90,6 +114,7 @@ class PyMOLQtGUI(QtWidgets.QMainWindow, pymol._gui.PyMOLDesktopGUI):
         self.setDockOptions(QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
                             QtWidgets.QMainWindow.DockOption.AllowNestedDocks)
 
+        self._pae_windows = {}
         # resize Window before it is shown
         options = pymol.invocation.options
         self.resize(
