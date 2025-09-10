@@ -668,11 +668,6 @@ def color_auto(self_cmd, sele):
         [ 2, 'Auto'     ,''                               ],
         [ 1, 'elem C', 'cmd.color("auto","('+sele+') and elem C")' ],
         [ 0, ''                                , ''                 ],
-        [ 1, 'AlphaFold', 'cmd.color("af_blue", "('+sele+') and b < 100"); '
-        'cmd.color("af_cyan", "('+sele+') and b < 90"); '
-        'cmd.color("af_yellow", "('+sele+') and b < 70"); '
-        'cmd.color("af_orange", "('+sele+') and b < 50")' ],
-        [ 0, ''                                , ''                 ],
         [ 1, 'all','cmd.color("auto","'+sele+'")' ],
         [ 0, ''                                , ''                 ],
         [ 1, '\\900b\\950y \\090o\\099b\\059j\\999(elem C)',
