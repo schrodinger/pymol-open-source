@@ -65,9 +65,6 @@
      </item>
      <item>
       <widget class="QLineEdit" name="input_code">
-       <property name="toolTip">
-        <string notr="true">6 or 10 letter UniProt code</string>
-       </property>
        <property name="text">
         <string notr="true"/>
        </property>
@@ -82,24 +79,24 @@
     </layout>
    </item>
    <item>
-    <layout class="QGridLayout" name="gridLayout">
-     <item row="0" column="0">
-      <widget class="QCheckBox" name="input_check_uniprot">
+    <layout class="QHBoxLayout" name="horizontalLayout_3">
+     <item>
+      <widget class="QLabel" name="label_4">
        <property name="text">
-        <string notr="true"> Object name (optional) </string>
+        <string notr="true">Object Name (optional):</string>
        </property>
-       <property name="checked">
-        <bool>true</bool>
+       <property name="buddy">
+        <cstring>input_name</cstring>
        </property>
       </widget>
      </item>
-     <item row="0" column="1">
+     <item>
       <widget class="QLineEdit" name="input_name">
        <property name="text">
         <string notr="true"/>
        </property>
        <property name="placeholderText">
-        <string notr="false"></string>
+        <string notr="true">Object Name</string>
        </property>
       </widget>
      </item>
@@ -128,8 +125,8 @@
         </property>
        </widget>
       </item>
-       <item row="1" column="0">
-       <widget class="QLabel" name="label_3">
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_5">
         <property name="text">
          <string notr="true">Align with (optional):</string>
         </property>
@@ -145,33 +142,27 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="label_3">
-        <property name="text">
-         <string notr="true">pLDDT colors: </string>
-        </property>
-        <property name="buddy">
-         <cstring>align_with</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="1">
-       <widget class="QCheckBox" name="plddt_color">
-       </widget>
-      </item>
      </layout>
-     <zorder>label_3</zorder>
-     <zorder>label_4</zorder>
     </widget>
    </item>
-    <item>
-    <widget class="QGroupBox" name="groupBox">
+   <item>
+    <widget class="QGroupBox" name="groupBox_3">
      <property name="title">
       <string notr="true">QA metric options</string>
      </property>
-     <layout class="QGridLayout" name="gridLayout_3">
+     <layout class="QGridLayout" name="gridLayout_4">
       <item row="0" column="0">
-       <widget class="QLabel" name="label_3">
+       <widget class="QLabel" name="label_6">
+        <property name="text">
+         <string notr="true">pLDDT colors: </string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QCheckBox" name="plddt_color"/>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_7">
         <property name="text">
          <string notr="true">pLDDT Lower Bound:</string>
         </property>
@@ -180,12 +171,11 @@
         </property>
        </widget>
       </item>
-      <item row="0" column="1">
-       <widget class="QDoubleSpinBox" name="lower_bound">
-       </widget>
+      <item row="1" column="1">
+       <widget class="QDoubleSpinBox" name="lower_bound"/>
       </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="label_3">
+      <item row="2" column="0">
+       <widget class="QLabel" name="label_8">
         <property name="text">
          <string notr="true">pLDDT Upper Bound:</string>
         </property>
@@ -194,27 +184,20 @@
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
-       <widget class="QDoubleSpinBox" name="upper_bound">
-       </widget>
+      <item row="2" column="1">
+       <widget class="QDoubleSpinBox" name="upper_bound"/>
       </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="label_3">
+      <item row="3" column="0">
+       <widget class="QLabel" name="label_9">
         <property name="text">
          <string notr="true">PAE map: </string>
         </property>
-        <property name="buddy">
-         <cstring>align_with</cstring>
-        </property>
        </widget>
       </item>
-      <item row="2" column="1">
-       <widget class="QCheckBox" name="input_check_pae">
-       </widget>
+      <item row="3" column="1">
+       <widget class="QCheckBox" name="input_check_pae"/>
       </item>
      </layout>
-     <zorder>label_3</zorder>
-     <zorder>label_4</zorder>
     </widget>
    </item>
    <item>
@@ -271,13 +254,15 @@
  </widget>
  <tabstops>
   <tabstop>input_code</tabstop>
-  <tabstop>input_check_uniprot</tabstop>
   <tabstop>input_name</tabstop>
+  <tabstop>input_type</tabstop>
+  <tabstop>align_with</tabstop>
+  <tabstop>plddt_color</tabstop>
+  <tabstop>lower_bound</tabstop>
+  <tabstop>upper_bound</tabstop>
+  <tabstop>input_check_pae</tabstop>
   <tabstop>button_ok</tabstop>
  </tabstops>
  <resources/>
  <connections/>
 </ui>
-
-
-

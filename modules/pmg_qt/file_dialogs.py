@@ -580,8 +580,7 @@ def file_fetch_af(parent):
             checked_val = int(form.plddt_color.isChecked())
             return f', coloring={checked_val}'
         
-        if form.input_check_uniprot.isChecked():
-            command = f'fetch_af {code}{get_name(form.input_name)}{get_type()}{get_color()}{get_pae()}' 
+        command = f'fetch_af {code}{get_name(form.input_name)}{get_type()}{get_color()}{get_pae()}' 
 
         if form.align_with.currentText() != '':
             target = form.align_with.currentText()
@@ -630,7 +629,6 @@ def file_fetch_af(parent):
     form.input_name.textChanged.connect(update_output_command)
     form.lower_bound.valueChanged.connect(update_output_command)
     form.upper_bound.valueChanged.connect(update_output_command)
-    form.input_check_uniprot.stateChanged.connect(update_output_command)
     form.input_check_pae.stateChanged.connect(update_output_command)
     form.button_ok.clicked.connect(run)
 
