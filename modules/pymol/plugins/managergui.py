@@ -304,7 +304,6 @@ class PluginManager(Pmw.MegaToplevel):
             self.f_installed.reload()
 
         slb_left = Pmw.ScrolledListBox(pane_left, items=(
-                'http://pldserver1.biochem.queensu.ca/~rlc/work/pymol/',
                 'https://github.com/Pymol-Scripts/Pymol-script-repo',
 
                 # for testing

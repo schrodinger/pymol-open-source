@@ -67,7 +67,6 @@ class PluginManager(QtCore.QObject):
 
     def populate_repositories(self):
         repos = [
-            'http://pldserver1.biochem.queensu.ca/~rlc/work/pymol/',
             'https://github.com/Pymol-Scripts/Pymol-script-repo',
             # for testing
             'http://www.thomas-holder.de/projects/pymol/repository/'
