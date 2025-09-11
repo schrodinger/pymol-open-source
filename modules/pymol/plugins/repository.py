@@ -376,9 +376,6 @@ if __name__ == '__main__':
     except ImportError:
         pass
 
-    r1 = guess('http://pldserver1.biochem.queensu.ca/~rlc/work/pymol/')
-    print(r1.list())
-
     r1 = guess('https://github.com/Pymol-Scripts/Pymol-script-repo')
     print(r1.list())
 
