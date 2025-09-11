@@ -580,6 +580,20 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             if not spinbox_lock[0]:
                 spinbox.setValue(value / 100.)
 
+        def qt_hex_to_pymol_hex(hex_str):
+            if hex_str.startswith('#'):
+                hex_str = hex_str.replace('#', '0x')
+            return hex_str
+
+        def pymol_hex_to_qt_hex(hex_str):
+            if hex_str.startswith('0x'):
+                hex_str = hex_str.replace('0x', '#')
+            return hex_str
+
+        def rgb_to_pymol_hex(r, g, b):
+            color = QtGui.QColor(r, g, b)
+            return qt_hex_to_pymol_hex(color.name())
+
         # update sliders and colored frame
         def update_gui(*args):
             spinbox_lock[0] = True
@@ -589,10 +603,27 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             form.slider_R.setValue(round(R * 100))
             form.slider_G.setValue(round(G * 100))
             form.slider_B.setValue(round(B * 100))
+            r8_unorm = int(R * 0xFF)
+            g8_unorm = int(G * 0xFF)
+            b8_unorm = int(B * 0xFF)
+            pymol_hex = rgb_to_pymol_hex(r8_unorm, g8_unorm, b8_unorm)
+            form.input_hex.setText(pymol_hex)
             form.frame_color.setStyleSheet(
                 "background-color: rgb(%d,%d,%d)" % (
-                    R * 0xFF, G * 0xFF, B * 0xFF))
+                    r8_unorm, g8_unorm, b8_unorm))
             spinbox_lock[0] = False
+
+        def update_gui_from_input_hex():
+            hex_str = form.input_hex.text()
+            if hex_str.startswith('0x'):
+                hex_str = pymol_hex_to_qt_hex(hex_str)
+            color = QtGui.QColor(hex_str)
+            if color.isValid():
+                form.input_R.setValue(color.red() / 255.)
+                form.input_G.setValue(color.green() / 255.)
+                form.input_B.setValue(color.blue() / 255.)
+                update_gui()
+
 
         def run():
             name  = form.input_name.text()
@@ -616,6 +647,8 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
         form.input_R.valueChanged.connect(update_gui)
         form.input_G.valueChanged.connect(update_gui)
         form.input_B.valueChanged.connect(update_gui)
+        form.input_hex.returnPressed.connect(update_gui_from_input_hex)
+        form.input_hex.setMaxLength(8)  # e.g. 0xFFAA00
         form.input_name.textChanged.connect(load_color)
         form.list_colors.currentTextChanged.connect(form.input_name.setText)
         form.button_apply.clicked.connect(run)
