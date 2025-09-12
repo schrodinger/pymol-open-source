@@ -268,7 +268,6 @@ class PAEViewer(QtWidgets.QWidget):
         try:
             self.name = name
             self.view.fitInView(self.pixmap_item)
-
             url = f"https://alphafold.ebi.ac.uk/api/prediction/{alphafold_id}"
             data = json.loads(cmd.file_read(url))
             url_to_fetch = data[0].get('paeDocUrl')
@@ -294,8 +293,6 @@ class PAEViewer(QtWidgets.QWidget):
         except Exception as e:
             print(f"Error: Could not generate PAE map. {e}")
             self.scene.clear()
-            error_text = f"Failed to load PAE map for {alphafold_id}.\nError: {e}"
-            self.scene.addText(error_text)
 
     class AxisWidget(QtWidgets.QWidget):
         """A widget for drawing a horizontal or vertical axis with ticks."""
