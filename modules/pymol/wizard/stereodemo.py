@@ -92,8 +92,10 @@ class DemoInfo:
 
     def get_sess(self,file):
         from chempy import io
+        from chempy.pkl import SESSION
         file = cmd.exp_path(file)
-        sess = io.pkl.fromFile(file)
+        # These bundled .pse demo files are full sessions, not chempy models.
+        sess = io.pkl.fromFile(file, allowed=SESSION)
         del sess['wizard']
         del sess['main']
         return sess
