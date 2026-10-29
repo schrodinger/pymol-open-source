@@ -183,13 +183,22 @@ DESCRIPTION
         if session is not None:
             version = session.get('version', 0)
             if 'wizard' in session:
+                import pickle
                 from chempy.io import pkl
+                from chempy.pkl import WIZARD
                 try:
-                    wizards = pkl.fromString(session['wizard'])
+                    # Restrict the nested pickle like the outer session.
+                    wizards = pkl.fromString(session['wizard'], allowed=WIZARD)
                     for wiz in wizards:
                         wiz.cmd = _self
                         wiz.migrate_session(version)
                     _self.set_wizard_stack(wizards)
+                except pickle.UnpicklingError as e:
+                    # One rejected class prevents restoring the nested stack.
+                    print("Session-Warning: the wizard stack was NOT restored "
+                          "because it contains a class that is not permitted "
+                          "for session loading (%s). The rest of the session "
+                          "loaded normally." % e)
                 except Exception as e:
                     print(e)
                     print("Session-Warning: unable to restore wizard.")
