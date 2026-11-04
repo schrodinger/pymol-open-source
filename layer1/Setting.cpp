@@ -3010,14 +3010,18 @@ void SettingInitGlobal(PyMOLGlobals * G, int alloc, int reset_gui, int use_defau
     SettingUniqueInit(G);
   }
 
-  auto restoreAllExceptGUI = [&](const CSetting* src) {
+  // Restores settings from `src` (or the SettingInfo defaults if null).
+  // GUI settings are kept as they are unless `reset_gui` is set.
+  auto restoreSettings = [&](const CSetting* src) {
     for (int index = 0; index < cSetting_INIT; ++index) {
-      switch (index) {
-      case cSetting_internal_gui_width:
-      case cSetting_internal_gui:
-      case cSetting_internal_prompt:
-      case cSetting_internal_feedback:
-        continue;
+      if (!reset_gui) {
+        switch (index) {
+        case cSetting_internal_gui_width:
+        case cSetting_internal_gui:
+        case cSetting_internal_prompt:
+        case cSetting_internal_feedback:
+          continue;
+        }
       }
 
       if (src) {
@@ -3033,10 +3037,10 @@ void SettingInitGlobal(PyMOLGlobals * G, int alloc, int reset_gui, int use_defau
     if (reset_gui) {
       SettingCopyAll(G, G->Default, G->Setting);
     } else {
-      restoreAllExceptGUI(G->Default);
+      restoreSettings(G->Default);
     }
   } else {
-    restoreAllExceptGUI(nullptr);
+    restoreSettings(nullptr);
 
     // open-source has no volume_mode=1
     set_i(I, cSetting_volume_mode, 0);
