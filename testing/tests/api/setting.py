@@ -8,6 +8,20 @@ class TestSetting(testing.PyMOLTestCase):
         # setting indices must not change, since they are used in session files
         self.assertEqual(742, cmd.pymol.setting._get_index('collada_geometry_mode'))
 
+    def testGuiSettingsStartupAndReinitialize(self):
+        # A fresh instance must start with the GUI setting defaults, and
+        # reinitialize must keep the user's GUI settings (PYMOL-5018)
+        import pymol2
+        with pymol2.PyMOL() as p:
+            self.assertEqual('on', p.cmd.get('internal_prompt'))
+            self.assertEqual(220, p.cmd.get_setting_int('internal_gui_width'))
+
+            p.cmd.set('internal_prompt', 0)
+            p.cmd.set('internal_gui_width', 300)
+            p.cmd.reinitialize()
+            self.assertEqual('off', p.cmd.get('internal_prompt'))
+            self.assertEqual(300, p.cmd.get_setting_int('internal_gui_width'))
+
     def testGet(self):
         name_bool = 'cartoon_fancy_helices'
         name_obj = 'ala'
