@@ -19,9 +19,8 @@ if True:
     import pickle
 
     # Python 3: Unpickle printable ASCII strings in [TAB, DEL) to unicode,
-    # and everything else to bytes.
-    # This uses the Python implementation of pickle, not the fast cpython
-    # version, which unfortunately is much slower.
+    # and everything else to bytes. The C unpickler cannot do this, so
+    # pickles with Python 2 strings fall back to pure Python (_restricted_load).
 
     def _decode_string(self, value):
         if all(8 < b < 127 for b in value):
@@ -125,6 +124,23 @@ if True:
                 return True
         return False
 
+    def _check_global(module, name, allowed):
+        """Raise UnpicklingError unless ``module.name`` may be unpickled."""
+        # Protocol >= 4 resolves dotted names by attribute traversal,
+        # which could escape an allowed module into another callable.
+        if '.' in name:
+            raise pickle.UnpicklingError(
+                "loading a pickled '%s.%s' is not allowed: dotted global "
+                "names are forbidden (PYMOL-5606)" % (module, name))
+        if (module, name) in _SAFE_GLOBALS:
+            return
+        permitted = (allowed(module, name) if callable(allowed)
+                     else (module, name) in allowed)
+        if not permitted:
+            raise pickle.UnpicklingError(
+                "loading a pickled '%s.%s' is not allowed; the file "
+                "may be untrusted or corrupt (PYMOL-5606)" % (module, name))
+
     class RestrictedUnpickler(pickle._Unpickler):
         """Unpickler limited to caller-selected globals.
 
@@ -136,29 +152,44 @@ if True:
             self._allowed = allowed
 
         def find_class(self, module, name):
-            # Protocol >= 4 resolves dotted names by attribute traversal,
-            # which could escape an allowed module into another callable.
-            if '.' in name:
-                raise pickle.UnpicklingError(
-                    "loading a pickled '%s.%s' is not allowed: dotted global "
-                    "names are forbidden (PYMOL-5606)" % (module, name))
-            if (module, name) not in _SAFE_GLOBALS:
-                allowed = self._allowed
-                permitted = (allowed(module, name) if callable(allowed)
-                             else (module, name) in allowed)
-                if not permitted:
-                    raise pickle.UnpicklingError(
-                        "loading a pickled '%s.%s' is not allowed; the file "
-                        "may be untrusted or corrupt (PYMOL-5606)"
-                        % (module, name))
+            _check_global(module, name, self._allowed)
             return super().find_class(module, name)
+
+    class RestrictedCUnpickler(pickle.Unpickler):
+        """C-accelerated RestrictedUnpickler without legacy string decoding."""
+
+        def __init__(self, *args, allowed=frozenset(), **kwargs):
+            super().__init__(*args, **kwargs)
+            self._allowed = allowed
+
+        def find_class(self, module, name):
+            _check_global(module, name, self._allowed)
+            return super().find_class(module, name)
+
+    def _c_load(fp, allowed):
+        """Raise UnicodeError on Python 2 strings (the only C decode) for a pure
+        Python rerun. Predicates (WIZARD) skip this: their classes' __init__
+        runs while unpickling, and a rerun would repeat it."""
+        return RestrictedCUnpickler(fp, allowed=allowed, encoding='undefined').load()
 
     def _restricted_loads(s, allowed):
         if not isinstance(s, bytes):
             s = s.encode(errors='ignore')
+        if not callable(allowed):
+            try:
+                # Without peek(), the C unpickler calls read() once per opcode
+                return _c_load(_io.BufferedReader(_io.BytesIO(s)), allowed)
+            except UnicodeError:
+                pass
         return RestrictedUnpickler(_io.BytesIO(s), allowed=allowed).load()
 
     def _restricted_load(fp, allowed):
+        if not callable(allowed) and hasattr(fp, 'seekable') and fp.seekable():
+            pos = fp.tell()
+            try:
+                return _c_load(fp, allowed)
+            except UnicodeError:
+                fp.seek(pos)
         return RestrictedUnpickler(fp, allowed=allowed).load()
 
 
