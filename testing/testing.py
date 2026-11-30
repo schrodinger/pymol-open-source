@@ -579,8 +579,8 @@ else:
             if not isinstance(img, Image.Image):
                 raise TypeError('img must be filename or Image instance')
         
-            return numpy.array(img.getdata(),
-                               numpy.uint8).reshape((img.size[1], img.size[0], -1))
+            return numpy.array(img, numpy.uint8).reshape(
+                (img.size[1], img.size[0], -1))
 
         def png(self, filename, *args, **kwargs):
             '''
