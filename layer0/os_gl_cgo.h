@@ -18,6 +18,7 @@ enum {
   GL_OIT_COPY_SHADER                    = 0xffea,
   GL_SURFACE_SHADER                     = 0xffeb,
   GL_LINE_SHADER                        = 0xffec,
+  GL_ELLIPSOID_SHADER                   = 0xffed,
 
   CGO_GL_LIGHTING                       = 0xffef,
 

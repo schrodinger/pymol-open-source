@@ -230,6 +230,11 @@ public:
   CShaderPrg *Enable_CylinderShader(const char *, RenderPass pass);
   CShaderPrg *Enable_CylinderShader(RenderPass pass);
   CShaderPrg *Enable_DefaultSphereShader(RenderPass pass);
+  /**
+   * @brief Binds the GL ellipsoid impostor program and its uniforms.
+   * @return the program, or nullptr when it failed to compile or link
+   */
+  CShaderPrg* Enable_EllipsoidShader(RenderPass pass);
   CShaderPrg *Enable_RampShader();
   CShaderPrg *Enable_ConnectorShader(RenderPass pass);
   CShaderPrg *Enable_TriLinesShader();
@@ -251,6 +256,10 @@ public:
   CShaderPrg *Get_CylinderShader(RenderPass pass, short set_current_shader=1);
   CShaderPrg *Get_CylinderNewShader(RenderPass pass, short set_current_shader=1);
   CShaderPrg *Get_DefaultSphereShader(RenderPass pass);
+  /**
+   * @return the GL ellipsoid impostor program, or nullptr when unavailable
+   */
+  CShaderPrg* Get_EllipsoidShader(RenderPass pass);
   CShaderPrg *Get_RampShader();
   CShaderPrg *Get_Current_Shader();
   CShaderPrg *Get_IndicatorShader();
