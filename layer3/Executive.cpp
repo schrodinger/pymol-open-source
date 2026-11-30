@@ -11157,7 +11157,9 @@ int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
                 convertTTTfR44d(op2.ttt, homo);
                 if (ExecutiveGetObjectMatrix(
                         G, src_obj->Name, state1, &src_homo, false)) {
-                  left_multiply44d44d(src_homo, homo);
+                  if (src_homo) { // nullptr means identity
+                    left_multiply44d44d(src_homo, homo);
+                  }
                   ExecutiveSetObjectMatrix(G, src_obj->Name, state1, homo);
                 }
               } break;
