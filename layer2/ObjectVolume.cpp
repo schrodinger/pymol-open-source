@@ -382,7 +382,10 @@ static CField* ObjectVolumeStateGetField(ObjectVolumeState* vs)
     return nullptr;
   if (vs->Field)
     return vs->Field->data.get();
-  return ObjectVolumeStateGetMapState(vs)->Field->data.get();
+  auto* oms = ObjectVolumeStateGetMapState(vs);
+  if (!oms || !oms->Field)
+    return nullptr;
+  return oms->Field->data.get();
 }
 
 CField* ObjectVolumeGetField(ObjectVolume* I)
@@ -789,6 +792,11 @@ void ObjectVolume::render(RenderInfo* info)
 
     if (!vs || !vs->Active)
       continue;
+
+    // Volumes whose map was deleted have no data to render
+    if (!ObjectVolumeStateGetField(vs)) {
+      continue;
+    }
 
     // PYMOL-3283
     if (!vs->isUpdated)
