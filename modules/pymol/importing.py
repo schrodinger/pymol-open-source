@@ -300,6 +300,12 @@ PYMOL API
 
     cmd.load_callback(object,name,state,finish,discrete)
 
+NOTES
+
+    Sessions restore a callback object only if its class subclasses
+    pymol.callback.Callback and is already loaded, for example by
+    running the script that defines it before loading the session.
+
     '''
         lst = [loadable.callback]
         lst.extend(list(arg))

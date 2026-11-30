@@ -32,17 +32,16 @@ Z* -------------------------------------------------------------------
 
 #define pickle_mod_name "pickle"
 
-/* Return value: New reference.
- * Load a pickle from the given string
- */
-PyObject *PConvPickleLoads(PyObject * str)
+PyObject* PConvPickleLoads(PyObject* str, const char* allowed)
 {
-  PyObject *picklemod = nullptr, *obj = nullptr;
-  ok_assert(1, picklemod = PyImport_ImportModule(pickle_mod_name));
-  obj = PYOBJECT_CALLMETHOD(picklemod, "loads", "O", str);
-ok_except1:
-  Py_XDECREF(picklemod);
-  return obj;
+  unique_PyObject_ptr pkl(PyImport_ImportModule("chempy.pkl"));
+  unique_PyObject_ptr pred(
+      pkl ? PyObject_GetAttrString(pkl.get(), allowed) : nullptr);
+  if (!pred) {
+    return nullptr;
+  }
+  return PyObject_CallMethod(
+      pkl.get(), "_restricted_loads", "OO", str, pred.get());
 }
 
 /* Return value: New reference.

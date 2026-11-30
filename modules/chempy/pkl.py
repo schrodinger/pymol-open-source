@@ -17,6 +17,7 @@ from chempy import Storage
 if True:
     import io as _io
     import pickle
+    import sys
 
     # Python 3: Unpickle printable ASCII strings in [TAB, DEL) to unicode,
     # and everything else to bytes. The C unpickler cannot do this, so
@@ -124,6 +125,18 @@ if True:
                 return True
         return False
 
+    def CALLBACK(module: str, name: str) -> bool:
+        """Allow globals used by callback object states in sessions.
+
+        Beyond SESSION, only already loaded ``pymol.callback.Callback``
+        subclasses are allowed. Never imports the named module.
+        """
+        if (module, name) in SESSION:
+            return True
+        from pymol.callback import Callback
+        obj = getattr(sys.modules.get(module), name, None)
+        return isinstance(obj, type) and issubclass(obj, Callback)
+
     def _check_global(module, name, allowed):
         """Raise UnpicklingError unless ``module.name`` may be unpickled."""
         # Protocol >= 4 resolves dotted names by attribute traversal,
@@ -168,8 +181,8 @@ if True:
 
     def _c_load(fp, allowed):
         """Raise UnicodeError on Python 2 strings (the only C decode) for a pure
-        Python rerun. Predicates (WIZARD) skip this: their classes' __init__
-        runs while unpickling, and a rerun would repeat it."""
+        Python rerun. Predicates (WIZARD, CALLBACK) skip this: their classes'
+        __init__ runs while unpickling, and a rerun would repeat it."""
         return RestrictedCUnpickler(fp, allowed=allowed, encoding='undefined').load()
 
     def _restricted_loads(s, allowed):

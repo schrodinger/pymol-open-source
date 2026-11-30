@@ -219,6 +219,42 @@ static int ObjectCallbackStateFromPyObject(PyMOLGlobals * G, ObjectCallbackState
   return true;
 }
 
+/**
+ * Unpickle a session's callback state list with chempy.pkl.CALLBACK. An
+ * unallowed global prints a Session-Warning and clears the error.
+ * @param I Callback object, named in the warning
+ * @param str Pickled state list
+ * @return New reference, or nullptr
+ */
+static PyObject* ObjectCallbackStatesLoads(ObjectCallback* I, PyObject* str)
+{
+  unique_PyObject_ptr pickle(PyImport_ImportModule("pickle"));
+  unique_PyObject_ptr rejected(
+      pickle ? PyObject_GetAttrString(pickle.get(), "UnpicklingError")
+             : nullptr);
+  if (!rejected) {
+    return nullptr;
+  }
+  PyObject* list = PConvPickleLoads(str, "CALLBACK");
+  if (list || !PyErr_ExceptionMatches(rejected.get())) {
+    return list;
+  }
+
+  PyObject *type, *value, *traceback;
+  PyErr_Fetch(&type, &value, &traceback);
+  unique_PyObject_ptr msg(value ? PyObject_Str(value) : nullptr);
+  const char* reason = msg ? PyUnicode_AsUTF8(msg.get()) : nullptr;
+  PRINTFB(I->G, FB_ObjectCallback, FB_Warnings)
+  " Session-Warning: callback object \"%s\" was NOT restored (%s).\n"
+  " Its class must subclass pymol.callback.Callback and be loaded first.\n",
+      I->Name, reason ? reason : "not permitted" ENDFB(I->G);
+  Py_XDECREF(type);
+  Py_XDECREF(value);
+  Py_XDECREF(traceback);
+  PyErr_Clear();
+  return nullptr;
+}
+
 static int ObjectCallbackAllStatesFromPyObject(ObjectCallback * I, PyObject * obj)
 {
   int result = false;
@@ -229,7 +265,7 @@ static int ObjectCallbackAllStatesFromPyObject(ObjectCallback * I, PyObject * ob
     Py_INCREF(list);
   } else {
     // unpickle list from string
-    ok_assert(1, list = PConvPickleLoads(obj));
+    ok_assert(1, list = ObjectCallbackStatesLoads(I, obj));
     ok_assert(1, PyList_Check(list));
   }
 
