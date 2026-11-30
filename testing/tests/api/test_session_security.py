@@ -1,9 +1,14 @@
 """Tests for the session unpickling allowlist (PYMOL-5606)."""
 
 import pickle
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
 
 import pytest
 from pymol import cmd
+from pymol.callback import Callback
 
 
 def _exec_pickle(marker_path):
@@ -15,6 +20,32 @@ def _exec_pickle(marker_path):
             return (exec, (f"open({marker!r}, 'w').write('x')",))
 
     return pickle.dumps(Unallowed())
+
+
+class BoxCallback(Callback):
+    """Module level, so session loading can find it by name."""
+
+    def get_extent(self) -> list[list[float]]:
+        return [[1, 2, 3], [4, 5, 6]]
+
+
+class PlainCallable:
+    """A callback object that does not subclass Callback."""
+
+    def __call__(self) -> None:
+        pass
+
+
+def _session_with_callback(state: bytes) -> dict[str, Any]:
+    """Session with an ``ala`` fragment and a callback ``cb`` whose pickled
+    state list is replaced by ``state``."""
+    cmd.fragment("ala")
+    cmd.load_callback(Callback(), "cb")
+    session = cmd.get_session()
+    entry = next(e for e in session["names"] if e and e[0] == "cb")
+    assert entry[4] == 5, "not a cObjectCallback entry"
+    entry[5][1] = state
+    return session
 
 
 def test_load_pse_does_not_execute_embedded_code(tmp_path):
@@ -216,3 +247,92 @@ def test_legitimate_session_roundtrip_still_works():
     assert cmd.count_atoms("ala") == 10
     coords = cmd.get_atom_coords("marker_atom")
     assert coords == pytest.approx([1.0, 2.0, 3.0], abs=1e-3)
+
+
+def test_callback_state_does_not_execute_embedded_code(
+        tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """Callback state is a nested pickle the outer unpickler cannot see."""
+    marker = tmp_path / "marker_callback.txt"
+    session = _session_with_callback(_exec_pickle(marker))
+    pse = tmp_path / "unallowed_callback.pse"
+    pse.write_bytes(pickle.dumps(session, 1))
+
+    cmd.reinitialize()
+    capfd.readouterr()
+    cmd.load(str(pse))
+
+    assert not marker.exists(), "unallowed call via callback state unpickling"
+    assert cmd.count_atoms("ala") == 10, "session content lost on callback reject"
+    assert "cb" not in cmd.get_names()
+    out = capfd.readouterr().out
+    assert "Session-Warning" in out and '"cb"' in out, \
+        "callback drop was not reported loudly"
+
+
+def test_callback_state_blocks_loaded_non_callback_class(
+        tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """An already imported class such as subprocess.Popen is still rejected."""
+    marker = tmp_path / "marker_popen.txt"
+
+    class Unallowed:
+        def __reduce__(self) -> tuple[Any, ...]:
+            return (subprocess.Popen, (["touch", str(marker)],))
+
+    # Protocol 3+ keeps the module name (protocol 1 writes "commands.Popen").
+    session = _session_with_callback(pickle.dumps([Unallowed()]))
+    cmd.reinitialize()
+    capfd.readouterr()
+    cmd.set_session(session)
+
+    assert "cb" not in cmd.get_names(), "Popen callback state was restored"
+    assert "'subprocess.Popen' is not allowed" in capfd.readouterr().out
+    assert not marker.exists()
+
+
+def test_callback_subclass_roundtrips_through_session(tmp_path: Path) -> None:
+    """A loaded Callback subclass must still restore from a .pse file."""
+    cmd.fragment("ala")
+    cmd.load_callback(BoxCallback(), "cb")
+    pse = tmp_path / "box.pse"
+    cmd.save(str(pse))
+
+    cmd.reinitialize()
+    cmd.load(str(pse))
+
+    assert "cb" in cmd.get_names()
+    assert cmd.get_extent("cb") == [[1, 2, 3], [4, 5, 6]]
+
+
+def test_non_callback_callable_dropped_but_session_loads(
+        tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """A callable that does not subclass Callback is skipped with a warning."""
+    cmd.fragment("ala")
+    cmd.load_callback(PlainCallable(), "cb")
+    pse = tmp_path / "plain.pse"
+    cmd.save(str(pse))
+
+    cmd.reinitialize()
+    capfd.readouterr()
+    cmd.load(str(pse))
+
+    assert cmd.count_atoms("ala") == 10, "session content lost on callback reject"
+    assert "cb" not in cmd.get_names(), "non-Callback callable was restored"
+    out = capfd.readouterr().out
+    assert "Session-Warning" in out and '"cb"' in out, \
+        "callback drop was not reported loudly"
+
+
+def test_callback_predicate_allows_only_loaded_callback_classes() -> None:
+    """CALLBACK allows SESSION globals and loaded Callback subclasses only."""
+    from chempy.pkl import CALLBACK
+
+    assert CALLBACK("pymol.callback", "Callback")
+    assert CALLBACK(BoxCallback.__module__, "BoxCallback")
+    assert CALLBACK("chempy", "Atom")
+    assert not CALLBACK(PlainCallable.__module__, "PlainCallable")
+    assert not CALLBACK("subprocess", "Popen")
+    assert not CALLBACK("builtins", "exec")
+
+    assert "tabnanny" not in sys.modules, "precondition: tabnanny not imported"
+    assert not CALLBACK("tabnanny", "NannyNag")
+    assert "tabnanny" not in sys.modules, "predicate imported a module"

@@ -193,7 +193,13 @@ int PConvPyListToSCharArrayInPlaceAutoZero(PyObject * obj, signed char *ii, ov_s
 
 PyObject *PConv3DIntArrayTo3DPyList(int ***array, int *dim);
 
-PyObject *PConvPickleLoads(PyObject * str);
+/**
+ * Unpickle with the restricted unpickler of chempy.pkl (PYMOL-5606).
+ * @param str Pickled bytes
+ * @param allowed Name of a chempy.pkl allowlist, such as "CALLBACK"
+ * @return New reference, or nullptr with a Python exception set
+ */
+PyObject* PConvPickleLoads(PyObject* str, const char* allowed);
 PyObject *PConvPickleDumps(PyObject * obj);
 PyObject *PConvAutoNone(PyObject * result);     /* automatically own Py_None */
 PyObject *PConvIntToPyDictItem(PyObject * dict, const char *key, int i);
