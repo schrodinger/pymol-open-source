@@ -648,7 +648,8 @@ void CShaderMgr::Config() {
   if (GET_FRAGDEPTH_SUPPORT()) {
     make_program("cylinder", "cylinder.vs", "cylinder.fs");
     make_program("sphere", "sphere.vs", "sphere.fs");
-  }  
+    make_program("ellipsoid", "ellipsoid.vs", "ellipsoid.fs");
+  }
 
   make_program("ramp", "ramp.vs", "ramp.fs");
   programs["ramp"]->uniformLocations[RAMP_OFFSETPT] = "offsetPt";
@@ -704,6 +705,13 @@ void CShaderMgr::Config() {
   if (GET_FRAGDEPTH_SUPPORT()) {
   check_program("cylinder", cSetting_render_as_cylinders, 0);
   check_program("sphere", cSetting_sphere_mode, 0);
+  // Without the impostor shader, ellipsoids keep the triangle mesh. Linking
+  // here catches link-only failures (e.g. varying limits) before drawing.
+  if (auto it = programs.find("ellipsoid");
+      !it->second->reload() || !it->second->Link()) {
+    delete it->second;
+    programs.erase(it);
+  }
   }
 
 #ifndef _PYMOL_NO_AA_SHADERS
@@ -1068,6 +1076,26 @@ CShaderPrg *CShaderMgr::Enable_DefaultSphereShader(RenderPass pass) {
   shaderPrg->SetBgUniforms();
 
   return (shaderPrg);
+}
+
+CShaderPrg* CShaderMgr::Get_EllipsoidShader(RenderPass pass)
+{
+  return GetShaderPrg("ellipsoid", 1, pass);
+}
+
+CShaderPrg* CShaderMgr::Enable_EllipsoidShader(RenderPass pass)
+{
+  CShaderPrg* shaderPrg = Get_EllipsoidShader(pass);
+  if (!shaderPrg) {
+    return nullptr;
+  }
+  shaderPrg->Enable();
+  shaderPrg->SetLightingEnabled(1);
+  shaderPrg->Set_Stereo_And_AnaglyphMode();
+  shaderPrg->Set_Specular_Values();
+  shaderPrg->Set_Matrices();
+  shaderPrg->SetBgUniforms();
+  return shaderPrg;
 }
 
 CShaderPrg *CShaderMgr::Get_ConnectorShader(RenderPass pass){

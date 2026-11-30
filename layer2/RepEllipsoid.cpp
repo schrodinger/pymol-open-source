@@ -101,7 +101,10 @@ void RepEllipsoid::render(RenderInfo* info)
 
 	if (use_shaders){
 	  if (!I->shaderCGO){
-            I->shaderCGO = CGOOptimizeToVBONotIndexed(I->std, 0);
+            I->shaderCGO = CGOOptimizeEllipsoidsToVBONonIndexed(I->ray);
+            if (!I->shaderCGO) {
+              I->shaderCGO = CGOOptimizeToVBONotIndexed(I->std, 0);
+            }
             assert(I->shaderCGO->use_shader);
 	  }
 	} else {
