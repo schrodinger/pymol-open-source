@@ -33,6 +33,10 @@ namespace pymol {
 
 PyMOLInstance::PyMOLInstance()
 {
+  if (unique_PyObject_ptr cmd{PyImport_ImportModule("pymol.cmd")}) {
+    m_prevParser.reset(PyObject_GetAttrString(cmd.get(), "_parser"));
+  }
+  PyErr_Clear();
   auto options = PyMOLOptions_New();
   options->show_splash = false;
   m_Inst = PyMOL_NewWithOptions(options);
@@ -47,6 +51,13 @@ PyMOLInstance::~PyMOLInstance()
   PyMOL_Stop(m_Inst);
   PFree(m_G);
   PyMOL_Free(m_Inst);
+  if (m_prevParser) {
+    unique_PyObject_ptr cmd{PyImport_ImportModule("pymol.cmd")};
+    if (!cmd ||
+        PyObject_SetAttrString(cmd.get(), "_parser", m_prevParser.get()) < 0) {
+      PyErr_Clear();
+    }
+  }
 }
 
 PyMOLGlobals* PyMOLInstance::G() noexcept
