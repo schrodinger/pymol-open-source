@@ -696,22 +696,28 @@ void CShaderMgr::Config() {
   SettingSet<bool>(G, cSetting_use_tessellation_shaders, 0);
 #endif
 
-#define check_program(name, setting, value) {   \
-    if (!programs[name]->reload()) {            \
-      SettingSetGlobal_i(G, setting, value);    \
-      programs.erase(name);                     \
-    }}                                          \
-  // other shader compilation tests
   if (GET_FRAGDEPTH_SUPPORT()) {
-  check_program("cylinder", cSetting_render_as_cylinders, 0);
-  check_program("sphere", cSetting_sphere_mode, 0);
-  // Without the impostor shader, ellipsoids keep the triangle mesh. Linking
-  // here catches link-only failures (e.g. varying limits) before drawing.
-  if (auto it = programs.find("ellipsoid");
-      !it->second->reload() || !it->second->Link()) {
-    delete it->second;
-    programs.erase(it);
-  }
+    // Link as well as compile: a program that only fails to link (e.g.
+    // varying limits) would otherwise stay registered with GL errors pending.
+    const auto drop_unlinkable = [&](const char* name) {
+      auto it = programs.find(name);
+      if (it == programs.end() ||
+          (it->second->reload() && it->second->Link())) {
+        return false;
+      }
+      it->second->Invalidate();
+      delete it->second;
+      programs.erase(it);
+      return true;
+    };
+    if (drop_unlinkable("cylinder")) {
+      SettingSetGlobal_i(G, cSetting_render_as_cylinders, 0);
+    }
+    if (drop_unlinkable("sphere")) {
+      SettingSetGlobal_i(G, cSetting_sphere_mode, 0);
+    }
+    // Without the impostor shader, ellipsoids keep the triangle mesh.
+    drop_unlinkable("ellipsoid");
   }
 
 #ifndef _PYMOL_NO_AA_SHADERS
