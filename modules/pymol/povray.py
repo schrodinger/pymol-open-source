@@ -15,6 +15,7 @@
 if True:
 
     import os
+    import subprocess
     import traceback
 
     povray_exe = "povray"
@@ -30,12 +31,14 @@ if True:
             f.close()
             if os.path.exists(png):
                 os.unlink(png)
+            args: list[str] = [povray_exe, "-D", f"+I{pov}", f"+O{png}",
+                               f"+W{width}", f"+H{height}"]
             if antialias:
-                ant="+A"
-            else:
-                ant=""
-            os.system("%s -D +I%s +O%s +W%d +H%d %s"%(
-                         povray_exe,pov,png,width,height,ant))
+                args.append("+A")
+            try:
+                subprocess.run(args)
+            except OSError as e:
+                print(" Ray-Error:", e)
             if os.path.exists(png):
                 r = 1
         except:
