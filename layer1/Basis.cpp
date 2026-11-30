@@ -26,6 +26,8 @@ Z* -------------------------------------------------------------------
 #include"Util.h"
 #include"Character.h"
 
+#include <cmath>
+
 static const float kR_SMALL4 = 0.0001F;
 static const float kR_SMALL5 = 0.0001F;
 #define EPSILON 0.000001F
@@ -1606,6 +1608,11 @@ int BasisHitPerspective(BasisCallRec * BC)
     base0 = (r->skip[0] * iDiv) - min0;
     base1 = (r->skip[1] * iDiv) - min1;
     base2 = (r->skip[2] * iDiv) - min2;
+
+    /* (int)NaN is undefined (0 on arm64), so a NaN ray would walk forever */
+    if (!std::isfinite(base2) || !std::isfinite(step2)) {
+      return -1;
+    }
 
     allow_break = false;
     while(1) {

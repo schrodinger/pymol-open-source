@@ -40,6 +40,10 @@ Z* -------------------------------------------------------------------
 #include"CGO.h"
 #include "Feedback.h"
 
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
 #define SettingGetfv SettingGetGlobal_3fv
 
 #include"Basis.h"
@@ -5504,6 +5508,17 @@ extern int n_skipped;
 float *rayDepthPixels = nullptr;
 int rayVolume = 0, rayWidth = 0, rayHeight = 0;
 
+/**
+ * @return false for a camera at infinity (e.g. zoom with field_of_view 0),
+ * which maps every vertex to inf/NaN and indexes the voxel maps out of bounds
+ */
+static bool RayViewIsFinite(const CRay& I)
+{
+  const auto finite = [](float v) { return std::isfinite(v); };
+  return std::all_of(std::begin(I.Volume), std::end(I.Volume), finite) &&
+         std::all_of(std::begin(I.ModelView), std::end(I.ModelView), finite);
+}
+
 /*========================================================================*/
 void RayRender(CRay * I, unsigned int *image, double timing,
                float angle, int antialias, unsigned int *return_bg)
@@ -5746,7 +5761,7 @@ void RayRender(CRay * I, unsigned int *image, double timing,
   if(return_bg)
     *return_bg = background;
 
-  if(!I->NPrimitive) {          /* nothing to render! */
+  if (!I->NPrimitive || !RayViewIsFinite(*I)) { /* nothing to render! */
     if (I->bkgrd_data){
       fill_background_image(I, image, width, height, width * (unsigned int) height);
     } else if (bkrd_is_gradient) {
