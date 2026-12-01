@@ -214,8 +214,10 @@ Rep *RepEllipsoidNew(CoordSet * cs, int state)
       for(a = 0; a < cs->NIndex; a++) {
         a1 = cs->IdxToAtm[a];
         ai = obj->AtomInfo + a1;
-        if (!ai->anisou || !(ai->visRep & cRepEllipsoidBit))
+        const float* anisou = cs->getAnisou(a);
+        if (!anisou || !(ai->visRep & cRepEllipsoidBit)) {
           continue;
+        }
 
         if (is_sidechainhelper_hidden(G, ai)) {
           if ((ai->visRep & cRepCartoonBit) && AtomSettingGetWD(G, ai,
@@ -234,17 +236,17 @@ Rep *RepEllipsoidNew(CoordSet * cs, int state)
             double e_val[4];
             double e_vec[16];
 
-            matrix[0] = ai->anisou[0];  // U11
-            matrix[1] = ai->anisou[3];  // U12
-            matrix[2] = ai->anisou[4];  // U13
+            matrix[0] = anisou[0]; // U11
+            matrix[1] = anisou[3]; // U12
+            matrix[2] = anisou[4]; // U13
             matrix[3] = 0.0;
-            matrix[4] = ai->anisou[3];  // U12
-            matrix[5] = ai->anisou[1];  // U22
-            matrix[6] = ai->anisou[5];  // U23
+            matrix[4] = anisou[3]; // U12
+            matrix[5] = anisou[1]; // U22
+            matrix[6] = anisou[5]; // U23
             matrix[7] = 0.0;
-            matrix[8] = ai->anisou[4];  // U13
-            matrix[9] = ai->anisou[5];  // U23
-            matrix[10] = ai->anisou[2]; // U33
+            matrix[8] = anisou[4];  // U13
+            matrix[9] = anisou[5];  // U23
+            matrix[10] = anisou[2]; // U33
             matrix[11] = 0.0;
             matrix[12] = 0.0;
             matrix[13] = 0.0;
