@@ -484,6 +484,39 @@ ObjectDist *ObjectDistNewFromSele(PyMOLGlobals * G, ObjectDist * oldObj,
   return (I);
 }
 
+ObjectDist* ObjectDistNewFromAtomPairs(PyMOLGlobals* G, ObjectMolecule& obj,
+    const std::vector<std::vector<std::pair<int, int>>>& pairs)
+{
+  auto* I = new ObjectDist(G);
+  I->DSet.resize(pairs.size());
+  for (int state = 0; state < static_cast<int>(pairs.size()); ++state) {
+    if (pairs[state].empty()) {
+      continue;
+    }
+    const auto* cs = obj.CSet[state];
+    auto* ds = DistSetNew(G);
+    ds->Coord.reserve(6 * pairs[state].size());
+    for (const auto& [atm1, atm2] : pairs[state]) {
+      auto& info = ds->MeasureInfo.emplace_front();
+      info.offset = ds->NIndex;
+      info.measureType = cRepDash;
+      for (int i = 0; i < 2; ++i) {
+        const int atm = i ? atm2 : atm1;
+        info.id[i] = AtomInfoCheckUniqueID(G, &obj.AtomInfo[atm]);
+        info.state[i] = state;
+        copy3f(
+            cs->coordPtr(cs->atmToIdx(atm)), ds->Coord + 3 * (ds->NIndex + i));
+      }
+      ds->NIndex += 2;
+    }
+    ds->Obj = I;
+    I->DSet[state].reset(ds);
+  }
+  ObjectDistUpdateExtents(I);
+  ObjectDistInvalidateRep(I, cRepAll);
+  return I;
+}
+
 ObjectDist *ObjectDistNewFromAngleSele(PyMOLGlobals * G, ObjectDist * oldObj,
                                        int sele1, int sele2, int sele3, int mode,
                                        int labels, float *result, int reset, int state,
