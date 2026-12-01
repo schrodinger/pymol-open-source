@@ -77,6 +77,7 @@ Z* -------------------------------------------------------------------
 
 #include "MovieScene.h"
 #include "CifFile.h"
+#include "IhmCrossLinks.h"
 
 #include "MoleculeExporter.h"
 
@@ -3073,6 +3074,34 @@ static PyObject *CmdSymExp(PyObject * self, PyObject * args)
     APIExit(G);
   }
   return APIResultOk(ok);
+}
+
+/**
+ * Show the cross-link restraints of an IHM entry on its model.
+ * Returns (restraints, restraints to pseudo sites, [[satisfied, violated,
+ * not modeled] per state]); the list is empty if no restraint is kept.
+ */
+static PyObject* CmdIhmCrossLinks(PyObject* self, PyObject* args)
+{
+  PyMOLGlobals* G = nullptr;
+  const char *name, *contents, *chain;
+  Py_ssize_t size;
+  API_SETUP_ARGS(
+      G, self, args, "Osy#s", &self, &name, &contents, &size, &chain);
+  API_ASSERT(APIEnterNotModal(G));
+  auto res = IhmShowCrossLinks(G, name,
+      std::string_view(contents, static_cast<std::size_t>(size)), chain);
+  APIExit(G);
+  if (!res) {
+    return APIFailure(G, res.error());
+  }
+  const auto& r = res.result();
+  std::vector<std::vector<int>> counts;
+  for (const auto& c : r.counts) {
+    counts.emplace_back(c.begin(), c.end());
+  }
+  return Py_BuildValue(
+      "iiN", r.restraints, r.pseudo_sites, PConvToPyObject(counts));
 }
 
 static PyObject *CmdSymmetryCopy(PyObject * self, PyObject * args)
@@ -6656,6 +6685,7 @@ static PyMethodDef Cmd_methods[] = {
   {"h_fill", CmdHFill, METH_VARARGS},
   {"h_fix", CmdHFix, METH_VARARGS},
   {"identify", CmdIdentify, METH_VARARGS},
+  {"ihm_crosslinks", CmdIhmCrossLinks, METH_VARARGS},
   {"index", CmdIndex, METH_VARARGS},
   {"intrafit", CmdIntraFit, METH_VARARGS},
   {"invert", CmdInvert, METH_VARARGS},

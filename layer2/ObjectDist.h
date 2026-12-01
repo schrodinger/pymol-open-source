@@ -18,6 +18,7 @@ Z* -------------------------------------------------------------------
 #define _H_ObjectDist
 
 #include "PyMOLObject.h"
+#include <utility>
 #include <vector>
 
 struct DistSet;
@@ -43,6 +44,20 @@ ObjectDist *ObjectDistNewFromSele(PyMOLGlobals * G, ObjectDist * oldObj,
                                   int sele1, int sele2, int mode, float cutoff,
                                   int labels, int reset, float *result, int state,
                                   int state1, int state2);
+
+struct ObjectMolecule;
+
+/**
+ * @brief Distance object with the given atom pairs of a molecular object,
+ * without selections.
+ * @param obj Molecular object of the atoms
+ * @param pairs Atom index pairs per state (0-based); each atom must have
+ * coordinates in its state
+ * @return New object with one distance set per state, empty for states
+ * without pairs
+ */
+ObjectDist* ObjectDistNewFromAtomPairs(PyMOLGlobals* G, ObjectMolecule& obj,
+    const std::vector<std::vector<std::pair<int, int>>>& pairs);
 
 ObjectDist *ObjectDistNewFromAngleSele(PyMOLGlobals * G, ObjectDist * oldObj,
                                        int sele1, int sele2, int sele3, int mode,
