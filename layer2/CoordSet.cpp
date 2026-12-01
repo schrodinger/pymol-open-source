@@ -310,6 +310,15 @@ int CoordSetFromPyList(PyMOLGlobals * G, PyObject * list, CoordSet ** cs)
       CPythonVal_Free(val);
     }
 
+    std::vector<float> anisou;
+    if (ll > 13 && PConvFromPyListItem(G, list, 13, anisou) &&
+        anisou.size() == I->NIndex * 6u) {
+      I->Anisou.resize(I->NIndex);
+      for (int idx = 0; idx < I->NIndex; ++idx) {
+        std::copy_n(anisou.begin() + idx * 6, 6, I->Anisou[idx].begin());
+      }
+    }
+
     if(!ok) {
       delete I;
       *cs = nullptr;
@@ -369,7 +378,7 @@ PyObject *CoordSetAsPyList(CoordSet * I)
     auto G = I->G;
     int pse_export_version = SettingGet<float>(G, cSetting_pse_export_version) * 1000;
     bool dump_binary = SettingGet<bool>(G, cSetting_pse_binary_dump) && (!pse_export_version || pse_export_version >= 1765);
-    result = PyList_New(13);
+    result = PyList_New(14);
     PyList_SetItem(result, 0, PyInt_FromLong(I->NIndex));
     int const NAtIndex = I->AtmToIdx.size();
     PyList_SetItem(result, 1, PyInt_FromLong(NAtIndex ? NAtIndex : I->Obj->NAtom)); // legacy
@@ -410,6 +419,11 @@ PyObject *CoordSetAsPyList(CoordSet * I)
       PyList_SetItem(result, 11, PConvAutoNone(nullptr));
     }
     PyList_SetItem(result, 12, SymmetryAsPyList(I->Symmetry.get()));
+    PyList_SetItem(result, 13,
+        I->Anisou.size() < unsigned(I->NIndex) || !I->NIndex
+            ? PConvAutoNone(nullptr)
+            : PConvFloatArrayToPyList(
+                  I->Anisou.front().data(), I->NIndex * 6, dump_binary));
     /* TODO spheroid, periodic box ... */
   }
   return (PConvAutoNone(result));
@@ -447,6 +461,10 @@ void CoordSetAdjustAtmIdx(CoordSet* I, const int* lookup)
 
       if (I->RefPos) {
         I->RefPos[idx_new] = std::move(I->RefPos[idx]);
+      }
+
+      if (!I->Anisou.empty()) {
+        I->Anisou[idx_new] = I->Anisou[idx];
       }
 
       if (I->has_atom_state_settings(idx)) {
@@ -502,6 +520,12 @@ int CoordSetMerge(ObjectMolecule *OM, CoordSet * I, const CoordSet * cs)
   if (cs->RefPos) {
     I->RefPos.resize(I->getNIndex());
     std::copy_n(cs->RefPos.data(), cs->getNIndex(), I->RefPos.data() + nIndexOld);
+  }
+
+  if (!cs->Anisou.empty()) {
+    I->Anisou.resize(I->getNIndex());
+    std::copy_n(
+        cs->Anisou.begin(), cs->getNIndex(), I->Anisou.begin() + nIndexOld);
   }
 
   // TODO copy or move atom_state_setting_id here?
@@ -933,12 +957,14 @@ bool RotateU(const double *matrix, float *anisou)
 
 /*========================================================================*/
 /**
+ * @param anisou_in U tensor for the ANISOU record (see CoordSet::getAnisou), or
+ *         nullptr for none
  * @param v 3x1 vertex in final output space
  * @param matrix 4x4 homogenous transformation matrix from model space to output
  *         space (view matrix * state matrix). Used for ANISOU.
  */
 void CoordSetAtomToPDBStrVLA(PyMOLGlobals * G, char **charVLA, int *c,
-                             const AtomInfoType * ai,
+                             const AtomInfoType * ai, const float* anisou_in,
                              const float *v, int cnt,
                              const PDBInfoRec * pdb_info,
                              const double *matrix)
@@ -993,12 +1019,12 @@ void CoordSetAtomToPDBStrVLA(PyMOLGlobals * G, char **charVLA, int *c,
               cnt + 1, name, ai->alt, resn, LexStr(G, ai->chain), ai->resv % 10000, inscode, x, y, z, ai->q, ai->b,
               ignore_pdb_segi ? "" :
               LexStr(G, ai->segi), ai->elem, formalCharge);
-    if(ai->anisou) {
+    if (anisou_in) {
       // Columns 7 - 27 and 73 - 80 are identical to the corresponding ATOM/HETATM record.
       char *atomline = (*charVLA) + (*c);
       char *anisoline = atomline + linelen;
       float anisou[6];
-      std::copy_n(ai->anisou, 6, anisou);
+      std::copy_n(anisou_in, 6, anisou);
 
       if(matrix && !RotateU(matrix, anisou)) {
         PRINTFB(G, FB_CoordSet, FB_Errors) "RotateU failed\n" ENDFB(G);
@@ -1054,7 +1080,8 @@ void CoordSetAtomToPDBStrVLA(PyMOLGlobals * G, char **charVLA, int *c,
 
 
 /*========================================================================*/
-PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai, ObjectMolecule *obj,
+PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai,
+                                   const float* anisou, ObjectMolecule *obj,
                                    const float *v, const float *ref, int index, const double *matrix)
 {
 #ifdef _PYMOL_NOPY
@@ -1066,10 +1093,10 @@ PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai, ObjectMo
   else {
     float tmp_array[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
 
-    if (ai->anisou) {
-      std::copy_n(ai->anisou, 6, tmp_array);
+    if (anisou) {
+      std::copy_n(anisou, 6, tmp_array);
       if (matrix)
-      RotateU(matrix, tmp_array);
+        RotateU(matrix, tmp_array);
     }
 
     PConvStringToPyObjAttr(atom, "model", obj->Name);
@@ -1101,7 +1128,7 @@ PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai, ObjectMo
     PConvFloatToPyObjAttr(atom, "q", ai->q);
     if (ai->b)
     PConvFloatToPyObjAttr(atom, "b", ai->b);
-    if (ai->anisou)
+    if (anisou)
     {
       {
         PyObject *tmp_obj = PConvFloatArrayToPyList(tmp_array, 6);
@@ -1555,6 +1582,7 @@ CoordSet::CoordSet(const CoordSet& cs)
   // copy VLAs
   this->RefPos     = cs.RefPos;
   this->AtmToIdx   = cs.AtmToIdx;
+  this->Anisou = cs.Anisou;
 
   UtilZeroMem(this->Rep, sizeof(::Rep *) * cRepCnt);
 
@@ -1563,6 +1591,14 @@ CoordSet::CoordSet(const CoordSet& cs)
     PropertyCopyProperties(G, cs.prop_id, this->prop_id);
   }
 
+}
+
+const float* CoordSet::getAnisou(int idx) const
+{
+  if (!Anisou.empty() && Anisou[idx] != std::array<float, 6>{}) {
+    return Anisou[idx].data();
+  }
+  return getAtomInfo(idx)->anisou;
 }
 
 
@@ -1577,6 +1613,10 @@ void CoordSet::setNIndex(unsigned nindex)
 {
   NIndex = nindex;
   IdxToAtm.resize(nindex);
+
+  if (!Anisou.empty()) {
+    Anisou.resize(nindex);
+  }
 
   if (nindex == 0) {
     return;
