@@ -1,6 +1,14 @@
-from pymol import cmd
+import os
+import pymol
+import pymol.importing as importing
+import sys
+from pathlib import Path
+from pymol import cmd, testing
 from pymol import test_utils
 from pymol.querying import cif_get_array
+from unittest.mock import patch
+
+import pytest
 
 
 @test_utils.requires_version("3.0")
@@ -24,3 +32,179 @@ def test_bcif_array():
 
     arr = cif_get_array(obj_name, "_pdbx_struct_assembly.oligomeric_count", "i")
     assert arr == [2]
+
+
+# Extended PDB IDs (PYMOL-5267)
+
+@pytest.mark.parametrize('code, expected', [
+    ('1oby', ('pdb_00001oby', '1oby', '')),
+    ('1OBY', ('pdb_00001oby', '1OBY', '')),
+    ('1obyA', ('pdb_00001oby', '1obyA', 'A')),
+    ('1oby.A', ('pdb_00001oby', '1oby.A', 'A')),
+    ('1oby_AAA', ('pdb_00001oby', '1oby_AAA', 'AAA')),
+    ('1obyABCD', ('pdb_00001oby', '1obyABCD', 'ABCD')),
+    ('pdb_00001oby', ('pdb_00001oby', '1oby', '')),
+    ('PDB_00001OBY', ('pdb_00001oby', '1OBY', '')),
+    ('pdb_00001oby:A', ('pdb_00001oby', '1oby:A', 'A')),
+    ('pdb_00001obyAB', ('pdb_00001oby', '1obyAB', 'AB')),
+    ('00001oby', ('pdb_00001oby', '1oby', '')),
+    ('00001oby_B', ('pdb_00001oby', '1oby_B', 'B')),
+    ('pdb_1000axyz', ('pdb_1000axyz', 'pdb_1000axyz', '')),
+    ('pdb_1000axyz-A', ('pdb_1000axyz', 'pdb_1000axyz-A', 'A')),
+])
+def test_split_pdb_id(code, expected):
+    assert importing._split_pdb_id(code) == expected
+
+
+@pytest.mark.parametrize('code', [
+    'ATP', 'abcd', '0abc', '1ob', '1ob!', 'pdb_1oby', 'pdb_0000', '0000',
+    'AF_AFA0A009IHW8F1',
+])
+def test_split_pdb_id_rejects(code):
+    assert importing._split_pdb_id(code) is None
+
+
+def _multifetch_calls(code: str, name: str = '',
+                      file_type: str = '') -> list[tuple[str, str, str]]:
+    """Run _multifetch with a stub _fetch, return its (code, name, type)."""
+    calls = []
+
+    def fake_fetch(code, name, state, finish, discrete, multiplex, zoom,
+                   type, *args):
+        calls.append((code, name, type))
+
+    with patch.object(importing, '_fetch', fake_fetch):
+        importing._multifetch(code, name, 0, 1, -1, -2, -1, file_type, '.',
+                              None, 1, cmd)
+    return calls
+
+
+@pytest.mark.parametrize('code, file_type, expected', [
+    ('1oby', 'cif', ('pdb_00001oby', '1oby', 'cif')),
+    ('1oby', '', ('pdb_00001oby', '1oby', 'cif')),
+    ('pdb_00001oby', 'cif', ('pdb_00001oby', '1oby', 'cif')),
+    ('PDB_00001OBY', 'pdb', ('pdb_00001oby', '1OBY', 'pdb')),
+    ('pdb_1000axyz', 'cif', ('pdb_1000axyz', 'pdb_1000axyz', 'cif')),
+    ('1oby', '2fofc', ('pdb_00001oby', '1oby_2fofc', '2fofc')),
+    ('pdb_00001oby', 'fofc', ('pdb_00001oby', '1oby_fofc', 'fofc')),
+    ('pdb_00001avy', 'pdb1', ('pdb_00001avy', '1avy', 'pdb1')),
+    ('ATP', '', ('ATP', 'ATP', 'cc')),
+    ('emd_3489', '', ('3489', 'emd_3489', 'emd')),
+    ('CID_2244', '', ('2244', 'CID_2244', 'cid')),
+    ('AF_AFA0A009IHW8F1', '', ('AF_AFA0A009IHW8F1', 'AF_AFA0A009IHW8F1', 'bcif')),
+    ('AF_AFA0A009IHW8F1', 'cif', ('AF_AFA0A009IHW8F1', 'AF_AFA0A009IHW8F1', 'bcif')),
+    ('ma_mabakcepc0001', '', ('ma_mabakcepc0001', 'ma_mabakcepc0001', 'bcif')),
+])
+def test_multifetch_code_and_name(code, file_type, expected):
+    cmd.set('fetch_type_default', 'cif')
+    assert _multifetch_calls(code, file_type=file_type) == [expected]
+
+
+def test_multifetch_user_name_and_multiple_codes():
+    assert _multifetch_calls('1oby', 'my_protein', 'cif') == [
+        ('pdb_00001oby', 'my_protein', 'cif')]
+    assert [c[:2] for c in _multifetch_calls('1oby pdb_00001crn AF_X1')] == [
+        ('pdb_00001oby', '1oby'), ('pdb_00001crn', '1crn'), ('AF_X1', 'AF_X1')]
+
+
+@pytest.mark.parametrize('code, file_type, expected', [
+    ('pdb_00001oby', 'cif', [
+        'https://files.rcsb.org/download/1oby.cif.gz',
+        'https://files.wwpdb.org/pub/pdb/data/structures/divided/mmCIF/ob/1oby.cif.gz',
+        'https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/ob/pdb_00001oby/pdb_00001oby_xyz.cif.gz',
+    ]),
+    ('pdb_1000axyz', 'cif', [
+        'https://files.rcsb.org/download/pdb_1000axyz.cif.gz',
+        'https://files.wwpdb.org/pub/pdb/data/structures/divided/mmCIF/xy/pdb_1000axyz.cif.gz',
+        'https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/xy/pdb_1000axyz/pdb_1000axyz_xyz.cif.gz',
+    ]),
+    ('pdb_00001oby', 'pdb', [
+        'https://files.rcsb.org/download/1oby.pdb.gz',
+        'https://files.wwpdb.org/pub/pdb/data/structures/divided/pdb/ob/pdb1oby.ent.gz',
+    ]),
+    ('pdb_00001oby', 'pdb1', [
+        'https://files.rcsb.org/download/1oby.pdb1.gz',
+        'https://files.wwpdb.org/pub/pdb/data/biounit/coordinates/divided/ob/1oby.pdb1.gz',
+    ]),
+    ('pdb_00001oby', 'bcif', ['https://models.rcsb.org/1oby.bcif.gz']),
+    ('AF_AFA0A009IHW8F1', 'bcif', ['https://models.rcsb.org/af_afa0a009ihw8f1.bcif.gz']),
+    ('pdb_00001oby', '2fofc', ['https://www.ebi.ac.uk/pdbe/coordinates/files/1oby.ccp4']),
+    ('pdb_00001oby', 'fofc', ['https://www.ebi.ac.uk/pdbe/coordinates/files/1oby_diff.ccp4']),
+])
+def test_fetch_urls(code, file_type, expected, tmp_path):
+    urls = []
+
+    def fake_file_read(url):
+        urls.append(url)
+        raise pymol.CmdException
+
+    cmd.set('fetch_host', 'pdb')
+    with patch.object(cmd, 'file_read', fake_file_read):
+        importing._fetch(code, 'obj', 0, 1, -1, -2, -1, file_type,
+                         str(tmp_path), None, 1, cmd)
+    assert urls == expected
+
+
+@pytest.fixture
+def pdb_mirror(tmp_path):
+    """Fetch from the local test mirror into tmp_path."""
+    if sys.platform == 'win32':
+        pytest.skip('file:// fetch_host not supported on Windows')
+    mirror = Path(test_utils.datafile('pdb.mirror')).resolve().as_uri()
+    pdb_paths = [p for p in importing.hostPaths['pdb'] if '://' not in p]
+    cmd.set('fetch_path', str(tmp_path))
+    cmd.set('fetch_host', mirror)
+    with patch.dict(importing.hostPaths, {'pdb': pdb_paths}):
+        yield tmp_path
+
+
+@pytest.mark.parametrize('code, name, chains', [
+    ('1avy', '1avy', ['A', 'B', 'C']),
+    ('pdb_00001avy', '1avy', ['A', 'B', 'C']),
+    ('PDB_00001AVY', '1AVY', ['A', 'B', 'C']),
+    ('00001avy', '1avy', ['A', 'B', 'C']),
+    ('1avyB', '1avyB', ['B']),
+    ('pdb_00001avy_B', '1avy_B', ['B']),
+])
+def test_fetch_extended_id_from_mirror(pdb_mirror, code, name, chains):
+    cmd.fetch(code, type='pdb')
+    assert cmd.get_names() == [name]
+    assert cmd.get_chains(name) == chains
+    assert os.listdir(pdb_mirror) == ['1avy.pdb']
+
+
+def test_fetch_extended_id_reuses_legacy_cache(pdb_mirror):
+    cmd.fetch('pdb_00001avy', type='pdb')
+    cmd.delete('*')
+    cmd.set('fetch_host', (pdb_mirror / 'empty').as_uri())
+    cmd.fetch('1avy', type='pdb')
+    assert cmd.get_names() == ['1avy']
+    assert cmd.count_atoms() > 0
+
+
+@testing.requires('network')
+@pytest.mark.parametrize('code, kwargs, name', [
+    ('1oby', {}, '1oby'),
+    ('pdb_00001oby', {}, '1oby'),
+    ('1obyA', {}, '1obyA'),
+    ('1oby', {'type': 'pdb'}, '1oby'),
+    ('pdb_00001oby', {'type': 'bcif'}, '1oby'),
+    ('pdb_00001oby', {'type': '2fofc'}, '1oby_2fofc'),
+    ('AF_AFA0A009IHW8F1', {}, 'AF_AFA0A009IHW8F1'),
+    ('MA_MABAKCEPC0001', {}, 'MA_MABAKCEPC0001'),
+])
+def test_fetch_extended_id_network(code, kwargs, name, tmp_path):
+    cmd.fetch(code, path=str(tmp_path), **kwargs)
+    assert cmd.get_names() == [name]
+    if not name.endswith('2fofc'):
+        assert cmd.count_atoms(name) > 0
+
+
+@testing.requires('network')
+def test_fetch_dialog_lookups():
+    file_dialogs = pytest.importorskip('pmg_qt.file_dialogs')
+    pdbid = file_dialogs._parse_pdb_code('PDB_00001OBY')
+    assert pdbid == 'pdb_00001oby'
+    assert file_dialogs._get_assemblies(pdbid) == ['1']
+    assert file_dialogs._get_chains(pdbid) == file_dialogs._get_chains('1oby')
+    assert 'A' in file_dialogs._get_chains(pdbid)

@@ -406,6 +406,16 @@ def load_map_dialog(parent, filename, format='ccp4'):
     form._dialog.show()
 
 
+def _parse_pdb_code(code: str) -> str:
+    """
+    :param code: legacy (1abc) or extended (pdb_00001abc) PDB ID
+    :return: extended PDB ID, or "" if not a PDB ID without chain suffix
+    """
+    from pymol.importing import _split_pdb_id
+    pdb_id = _split_pdb_id(code)
+    return pdb_id[0] if pdb_id and not pdb_id[2] else ''
+
+
 def _get_assemblies(pdbid):
     # TODO move to another module
     import json
@@ -413,8 +423,9 @@ def _get_assemblies(pdbid):
     url = "https://www.ebi.ac.uk/pdbe/api/pdb/entry/summary/" + pdbid
     try:
         data = json.load(urllib.urlopen(url))
-        assembies = data[pdbid][0]['assemblies']
-        return [a['assembly_id'] for a in assembies]
+        # keyed by the legacy ID (1abc) even when queried with pdb_00001abc
+        (entry,) = data.values()
+        return [a['assembly_id'] for a in entry[0]['assemblies']]
     except LookupError:
         pass
     except Exception as e:
@@ -430,9 +441,10 @@ def _get_chains(pdbid):
     url = "https://www.ebi.ac.uk/pdbe/api/pdb/entry/polymer_coverage/" + pdbid
     try:
         data = json.load(urllib.urlopen(url))
+        (entry,) = data.values()
         return [
             chain['chain_id']
-            for molecule in data[pdbid]['molecules']
+            for molecule in entry['molecules']
             for chain in molecule['chains']
         ]
     except Exception as e:
@@ -447,7 +459,7 @@ def file_fetch_pdb(parent):
 
     def get_command(*args):
         code = form.input_code.text()
-        if len(code) != 4:
+        if not _parse_pdb_code(code):
             return ''
 
         def get_name(w):
@@ -484,14 +496,16 @@ def file_fetch_pdb(parent):
                 combo.clear()
                 combo.addItem('')
                 combo.setEditText(text)
-        if len(code) == 4:
-            update_assemblies(code)
-            update_chains(code)
+        pdbid = _parse_pdb_code(code)
+        if pdbid:
+            update_assemblies(pdbid)
+            update_chains(pdbid)
         update_output_command()
 
     def run():
-        if len(form.input_code.text()) != 4:
-            QtWidgets.QMessageBox.warning(parent, "Error", "Need 4 letter PDB code")
+        if not _parse_pdb_code(form.input_code.text()):
+            QtWidgets.QMessageBox.warning(parent, "Error",
+                    "Need a PDB ID like 1abc or pdb_00001abc")
             return
         parent.cmd.do(get_command())
         form._dialog.close()

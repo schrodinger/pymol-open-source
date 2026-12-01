@@ -19,6 +19,7 @@ if True:
     import sys
     import copy
     import pymol
+    from typing import Optional, Tuple, Union
     cmd = sys.modules["pymol.cmd"]
     from . import selector
     from . import colorprinting
@@ -1121,6 +1122,8 @@ PYMOL API
         "pdbj" : "https://files.pdbj.org/pub/pdb",
     }
 
+    # {code} is the legacy PDB ID (1abc) where one exists, {pdb_id} the
+    # extended ID (pdb_00001abc) and {mid} the directory hash (ab)
     hostPaths = {
         "mmtf" : "https://mmtf.rcsb.org/v1.0/full/{code}.mmtf.gz",
         "bio"  : [
@@ -1134,7 +1137,7 @@ PYMOL API
         "cif"  : [
             "https://files.rcsb.org/download/{code}.{type}.gz",
             "/data/structures/divided/mmCIF/{mid}/{code}.cif.gz",
-            "https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/{mid}/pdb_{code:0>8}/pdb_{code:0>8}_xyz.cif.gz",
+            "https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/{mid}/{pdb_id}/{pdb_id}_xyz.cif.gz",
         ],
         "bcif"  : [
             "https://models.rcsb.org/{code}.{type}.gz",
@@ -1207,6 +1210,11 @@ PYMOL API
         if bioType not in ['cc']:
             code = code.lower()
 
+        # legacy entries keep their 4-char URLs and file names (1abc.cif)
+        pdb_id = code
+        if code.startswith('pdb_0000'):
+            code = code[8:]
+
         fobj = None
         contents = None
 
@@ -1221,7 +1229,8 @@ PYMOL API
             url_list = []
 
         for url in url_list:
-            url = url.format(mid=code[-3:-1], code=code, type=type)
+            url = url.format(mid=code[-3:-1], code=code, pdb_id=pdb_id,
+                             type=type)
 
             try:
                 contents = _self.file_read(url)
@@ -1271,8 +1280,51 @@ PYMOL API
         colorprinting.error(" Error-fetch: unable to load '%s'." % code)
         return DEFAULT_ERROR
 
-    def _multifetch(code,name,state,finish,discrete,multiplex,zoom,type,path,file,quiet,_self):
-        import string
+    LEGACY_PDB_LENGTH = 4
+    EXTENDED_PDB_LENGTH = 8
+
+    # fetch types that take a PDB ID; only the first group takes a chain suffix
+    PDB_CHAIN_TYPES = ('pdb', 'cif', 'mmtf', 'bcif')
+    PDB_ID_TYPES = PDB_CHAIN_TYPES + ('fofc', '2fofc')
+
+    # RCSB computed structure model (CSM) prefixes, only served as BCIF
+    CSM_PREFIXES = ('AF_', 'MA_')
+
+    def _split_pdb_id(code: str) -> Optional[Tuple[str, str, str]]:
+        """
+        Parse a legacy (1abc) or extended (pdb_00001abc) PDB ID with an
+        optional chain suffix (1abcA, 1abc_A, pdb_00001abc.A).
+
+        :param code: ID as typed by the user
+        :return: (extended ID, default object name, chain) or None
+        """
+        if code[:4].lower() == 'pdb_':
+            ext, rest = code[4:4 + EXTENDED_PDB_LENGTH], code[4 + EXTENDED_PDB_LENGTH:]
+        elif '1' <= code[:1] <= '9':
+            ext, rest = '0000' + code[:LEGACY_PDB_LENGTH], code[LEGACY_PDB_LENGTH:]
+        elif code[:1] == '0':
+            ext, rest = code[:EXTENDED_PDB_LENGTH], code[EXTENDED_PDB_LENGTH:]
+        else:
+            return None
+
+        if len(ext) != EXTENDED_PDB_LENGTH or not ext.isalnum():
+            return None
+
+        name = (ext[4:] if ext.startswith('0000') else 'pdb_' + ext) + rest
+        if rest[:1] in ('.', '_', '-', ':'):
+            rest = rest[1:]
+        return 'pdb_' + ext.lower(), name, rest
+
+    def _multifetch(code: str, name: str, state: int, finish: int,
+                    discrete: int, multiplex: int, zoom: int, file_type: str,
+                    path: str, file: str, quiet: int, _self) -> Union[int, str]:
+        """
+        :param code: database code(s) to retrieve, space separated
+        :param name: object name, derived from the code if empty
+        :param file_type: pdb, cif, bcif, mmtf, pdbN, fofc, 2fofc, emd, cid, sid, cc
+        :return: last loaded object name, or an error code
+        """
+
         r = DEFAULT_SUCCESS
         code_list = code.split()
         name = name.strip()
@@ -1280,45 +1332,50 @@ PYMOL API
             discrete = 1 # by default, select discrete  when loading
             # multiple PDB entries into a single object
 
-        all_type = type
         for obj_code in code_list:
             obj_name = name
-            type = all_type
+            obj_type = file_type
 
-            if not type:
-                if 1 < len(obj_code) < 4:
-                    type = 'cc'
+            if not obj_type:
+                if 1 < len(obj_code) < LEGACY_PDB_LENGTH:
+                    obj_type = 'cc'
                 else:
-                    type = _self.get('fetch_type_default')
+                    obj_type = _self.get('fetch_type_default')
+
+            is_csm = obj_code[:3].upper() in CSM_PREFIXES
+            if is_csm:
+                if file_type and file_type != 'bcif':
+                    colorprinting.warning(" Warning: CSM IDs are only"
+                            " available as BCIF, ignoring type=" + file_type)
+                obj_type = 'bcif'
 
             # allow fetching codes like EMD-3489 or emd_3489
             if obj_code[3:4] in ('_', '-') and \
                     obj_code[:3].upper() in ('CID', 'SID', 'EMD'):
                 if not obj_name:
                     obj_name = obj_code
-                type = obj_code[:3].lower()
+                obj_type = obj_code[:3].lower()
                 obj_code = obj_code[4:]
 
-            if not obj_name:
-                obj_name = obj_code
-                if type.endswith('fofc'):
-                    obj_name += '_' + type
-                elif type == 'emd':
-                    obj_name = 'emd_' + obj_code
-
+            default_name = obj_code
             chain = None
-            if (len(obj_code) > 4 and type in ('pdb', 'cif', 'mmtf', 'bcif') and
-                    # "Extended PDB accession codes" have 8 characters,
-                    # try to distinguish by leading non-zero digit
-                    '1' <= obj_code[0] <= '9'):
-                obj_code, chain = obj_code[:4], obj_code[4:]
-                if chain[0] in ('.', '_', '-', ':'):
-                    chain = chain[1:]
+            if not is_csm and (obj_type in PDB_ID_TYPES or
+                               re.match(r'pdb\d+$', obj_type)):
+                pdb_id = _split_pdb_id(obj_code)
+                if pdb_id and (not pdb_id[2] or obj_type in PDB_CHAIN_TYPES):
+                    obj_code, default_name, chain = pdb_id
+
+            if not obj_name:
+                obj_name = default_name
+                if obj_type.endswith('fofc'):
+                    obj_name += '_' + obj_type
+                elif obj_type == 'emd':
+                    obj_name = 'emd_' + obj_code
 
             obj_name = _self.get_legal_name(obj_name)
 
             r = _fetch(obj_code, obj_name, state, finish,
-                    discrete, multiplex, zoom, type, path, file, quiet, _self)
+                    discrete, multiplex, zoom, obj_type, path, file, quiet, _self)
 
             if chain and isinstance(r, str):
                 if _self.count_atoms(r'?%s & c. \%s' % (r, chain)) == 0:
@@ -1345,7 +1402,10 @@ USAGE
 ARGUMENTS
 
     code = a single PDB identifier or a list of identifiers. Supports
-    5-letter codes for fetching single chains (like 1a00A).
+    legacy (1a00) and extended (pdb_00001a00) PDB IDs, a chain suffix for
+    fetching single chains (like 1a00A or pdb_00001a00_A), and RCSB
+    computed structure model IDs (like AF_AFA0A009IHW8F1). New 12-character
+    IDs need the "pdb_" prefix.
 
     name = the object name into which the file should be loaded.
 
@@ -1353,6 +1413,7 @@ ARGUMENTS
 
     type = str: cif, bcif, pdb, pdb1, 2fofc, fofc, emd, cid, sid
     {default: cif (default was "pdb" up to 1.7.6)}
+    Computed structure models (AF_/MA_ prefix) are always fetched as bcif.
 
     async_ = 0/1: download in the background and do not block the PyMOL
     command line {default: 0 -- changed in PyMOL 2.3}
