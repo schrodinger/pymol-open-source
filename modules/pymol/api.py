@@ -29,6 +29,8 @@ from .importing import \
       set_session,        \
       space
 
+from .ihm import fetch_ihm
+
 #--------------------------------------------------------------------
 from . import creating
 from .creating import \
