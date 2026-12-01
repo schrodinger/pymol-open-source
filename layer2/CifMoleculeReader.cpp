@@ -15,6 +15,8 @@
 #include <vector>
 #include <memory>
 #include <array>
+#include <cmath>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -2162,6 +2164,11 @@ static pymol::vla<BondType> read_pymol_bond(PyMOLGlobals * G, const pymol::cif_d
 
 /// Atom name of an IHM coarse-grained sphere bead
 constexpr const char* IHM_BEAD_NAME = "BEAD";
+/// Atom name of an IHM coarse-grained Gaussian bead
+constexpr const char* IHM_GAUSSIAN_NAME = "GAUS";
+/// Contour that draws a Gaussian of covariance r^2/5 (a uniform sphere's) with
+/// radius ~r, so Gaussian and sphere beads of the same residues match in size
+constexpr float IHM_GAUSSIAN_ELLIPSOID_PROBABILITY = 0.82f;
 /// Residue name of a bead covering several residues (as in IMP's PDB output)
 constexpr const char* IHM_MULTI_RESIDUE_BEAD_RESN = "BEA";
 
@@ -2242,36 +2249,85 @@ static AuthResidueMap read_poly_seq_scheme_auth(const pymol::cif_data& data)
 }
 
 /**
- * Append the coarse-grained beads of `_ihm_sphere_obj_site`, one atom per bead,
- * merged across models by (asym_id, seq_id_begin, seq_id_end). A bead is named
- * BEAD, has segi = asym_id, chain/resi of its first residue as for
- * `_atom_site`, resn of that residue (BEA if it covers several), vdw =
- * object_radius, b = rmsf, and properties seq_id_begin/seq_id_end with its
- * label seq_id range. Beads show as spheres, bonded to sequence neighbors.
- * @param I Object to append bead atoms, coordinates and bonds to (unsorted)
+ * Set the covariance of each Gaussian row as the U tensor of its state if
+ * models differ, else keep only the atom's (first model's) tensor.
+ * @param rows Coordinate set, index and U tensor of each Gaussian row
+ */
+static void set_ihm_gaussian_state_anisou(
+    const std::vector<std::tuple<CoordSet*, int, std::array<float, 6>>>& rows)
+{
+  bool const same =
+      std::all_of(rows.begin(), rows.end(), [](auto const& row) {
+        auto const& [cs, idx, U] = row;
+        auto const* atom_U = cs->getAnisou(idx);
+        return atom_U ? std::equal(U.begin(), U.end(), atom_U)
+                      : U == std::array<float, 6>{};
+      });
+  if (same) {
+    return;
+  }
+  for (auto const& [cs, idx, U] : rows) {
+    cs->Anisou.resize(cs->NIndex);
+    cs->Anisou[idx] = U;
+  }
+}
+
+/**
+ * Append one atom per bead of `_ihm_sphere_obj_site` or
+ * `_ihm_gaussian_obj_site`, merged across models by (asym_id, seq_id_begin,
+ * seq_id_end): segi = asym_id, chain/resi/resn of the first residue as for
+ * `_atom_site` (resn BEA if several), properties seq_id_begin/seq_id_end.
+ * - Sphere: name BEAD, vdw = object_radius, b = rmsf, shown as spheres
+ * - Gaussian: name GAUS, anisou = covariance (per state if models differ),
+ *   q = weight, vdw = radius of a uniform ball of that covariance, ellipsoids
+ * @param I Object to append bead atoms and coordinates to (unsorted)
  * @param info Chain filter and cif_use_auth
  * @param model_to_state Model id to state mapper shared with `_atom_site`
+ * @param gaussian Read `_ihm_gaussian_obj_site` instead of the spheres
+ * @param[out] spans Residue ranges of the rows, to bond sequence neighbors
  * @return False if there are no beads or a model id is invalid
  */
-static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
-    const pymol::cif_data& data, ObjectMolecule& I, const CifContentInfo& info,
-    ModelStateMapper& model_to_state)
+static bool read_ihm_obj_site(PyMOLGlobals* G, const pymol::cif_data& data,
+    ObjectMolecule& I, const CifContentInfo& info,
+    ModelStateMapper& model_to_state, bool gaussian,
+    std::vector<IhmBeadSpan>& spans)
 {
+  std::string const category =
+      gaussian ? "_ihm_gaussian_obj_site." : "_ihm_sphere_obj_site.";
+  auto column = [&](std::string_view item) {
+    return data.get_arr((category + std::string(item)).c_str());
+  };
+  auto opt_column = [&](std::string_view item) {
+    return data.get_opt((category + std::string(item)).c_str());
+  };
+
+  std::string const xyz = gaussian ? "mean_cartn_" : "cartn_";
   const cif_array *arr_x, *arr_y, *arr_z;
-  if (!(arr_x = data.get_arr("_ihm_sphere_obj_site.cartn_x")) ||
-      !(arr_y = data.get_arr("_ihm_sphere_obj_site.cartn_y")) ||
-      !(arr_z = data.get_arr("_ihm_sphere_obj_site.cartn_z"))) {
+  if (!(arr_x = column(xyz + 'x')) || !(arr_y = column(xyz + 'y')) ||
+      !(arr_z = column(xyz + 'z'))) {
     return false;
   }
 
-  auto* arr_id = data.get_opt("_ihm_sphere_obj_site.id");
-  auto* arr_entity_id = data.get_opt("_ihm_sphere_obj_site.entity_id");
-  auto* arr_seq_begin = data.get_opt("_ihm_sphere_obj_site.seq_id_begin");
-  auto* arr_seq_end = data.get_opt("_ihm_sphere_obj_site.seq_id_end");
-  auto* arr_asym_id = data.get_opt("_ihm_sphere_obj_site.asym_id");
-  auto* arr_radius = data.get_opt("_ihm_sphere_obj_site.object_radius");
-  auto* arr_rmsf = data.get_opt("_ihm_sphere_obj_site.rmsf");
-  auto* arr_model_id = data.get_opt("_ihm_sphere_obj_site.model_id");
+  auto* arr_id = opt_column("id");
+  auto* arr_entity_id = opt_column("entity_id");
+  auto* arr_seq_begin = opt_column("seq_id_begin");
+  auto* arr_seq_end = opt_column("seq_id_end");
+  auto* arr_asym_id = opt_column("asym_id");
+  auto* arr_radius = opt_column("object_radius");
+  auto* arr_rmsf = opt_column("rmsf");
+  auto* arr_weight = opt_column("weight");
+  auto* arr_model_id = opt_column("model_id");
+
+  // anisou order: U11, U22, U33, U12, U13, U23
+  std::array<const cif_array*, 6> arr_cov;
+  {
+    std::array const cov_items{"covariance_matrix[1][1]",
+        "covariance_matrix[2][2]", "covariance_matrix[3][3]",
+        "covariance_matrix[1][2]", "covariance_matrix[1][3]",
+        "covariance_matrix[2][3]"};
+    std::transform(
+        cov_items.begin(), cov_items.end(), arr_cov.begin(), opt_column);
+  }
 
   unsigned const nrows = arr_x->size();
   std::vector<int> states(nrows);
@@ -2297,7 +2353,7 @@ static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
 
   // (asym_id, seq_id_begin, seq_id_end) -> bead atom and the last state it got
   std::map<std::tuple<std::string, int, int>, std::pair<int, int>> merged;
-  std::vector<IhmBeadSpan> spans;
+  std::vector<std::tuple<CoordSet*, int, std::array<float, 6>>> gaussian_rows;
 
   for (unsigned i = 0; i != nrows; ++i) {
     const char* asym_id = arr_asym_id->as_s(i);
@@ -2310,13 +2366,19 @@ static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
     int const end = arr_seq_end->as_i(i, begin);
     auto& [atm, merged_state] = merged[{asym_id, begin, end}];
 
+    std::array<float, 6> U{};
+    if (gaussian) {
+      std::transform(arr_cov.begin(), arr_cov.end(), U.begin(),
+          [i](const cif_array* arr) { return arr->as_f(i); });
+    }
+
     if (I.DiscreteFlag || !merged_state || merged_state == state) {
       atm = natom++;
       auto& ai = *I.AtomInfo.check(atm);
       ai.rank = atm;
       ai.id = id_offset + arr_id->as_i(i, i + 1);
       ai.elem[0] = 'C';
-      ai.name = LexIdx(G, IHM_BEAD_NAME);
+      ai.name = LexIdx(G, gaussian ? IHM_GAUSSIAN_NAME : IHM_BEAD_NAME);
       ai.segi = LexIdx(G, asym_id);
 
       auto const auth = auth_residues.find({asym_id, begin});
@@ -2337,10 +2399,19 @@ static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
       }
       ai.resn = LexIdx(G, resn);
 
-      ai.b = arr_rmsf->as_d(i);
-      ai.q = 1.0f;
-      ai.vdw = arr_radius->as_f(i);
-      ai.visRep = cRepSphereBit;
+      if (gaussian) {
+        if (U != std::array<float, 6>{}) {
+          std::copy(U.begin(), U.end(), ai.get_anisou());
+        }
+        ai.q = arr_weight->as_f(i, 1.f);
+        ai.vdw = std::sqrt((U[0] + U[1] + U[2]) * 5.f / 3.f);
+        ai.visRep = cRepEllipsoidBit;
+      } else {
+        ai.b = arr_rmsf->as_d(i);
+        ai.q = 1.0f;
+        ai.vdw = arr_radius->as_f(i);
+        ai.visRep = cRepSphereBit;
+      }
       ai.flags = cAtomFlag_inorganic; // suppress auto_show_classified
       AtomInfoAssignParameters(G, &ai);
       AtomInfoAssignColors(G, &ai);
@@ -2367,13 +2438,37 @@ static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
     coord[1] = arr_y->as_f(i);
     coord[2] = arr_z->as_f(i);
     cset->IdxToAtm[idx] = atm;
+
+    if (gaussian) {
+      gaussian_rows.emplace_back(cset, idx, U);
+    }
   }
 
-  bond_adjacent_beads(I, spans);
   I.AtomInfo.resize(natom);
   I.NAtom = natom;
   I.updateAtmToIdx();
+  set_ihm_gaussian_state_anisou(gaussian_rows);
   return true;
+}
+
+/**
+ * Append the sphere and Gaussian beads of IHM coarse-grained models (see
+ * read_ihm_obj_site), bond sequence neighbors, and set the Gaussian contour.
+ * @return False if there are no beads or a model id is invalid
+ */
+static bool read_ihm_beads(PyMOLGlobals* G, const pymol::cif_data& data,
+    ObjectMolecule& I, const CifContentInfo& info,
+    ModelStateMapper& model_to_state)
+{
+  std::vector<IhmBeadSpan> spans;
+  bool ok = read_ihm_obj_site(G, data, I, info, model_to_state, false, spans);
+  if (read_ihm_obj_site(G, data, I, info, model_to_state, true, spans)) {
+    SettingSet(G, I.Setting, cSetting_ellipsoid_probability,
+        IHM_GAUSSIAN_ELLIPSOID_PROBABILITY);
+    ok = true;
+  }
+  bond_adjacent_beads(I, spans);
+  return ok;
 }
 
 /**
@@ -2410,10 +2505,15 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   seed_ihm_model_states(*datablock, model_to_state);
 
   // IHM coarse-grained beads, appended after _atom_site bonding below
-  bool const has_beads = datablock->get_arr("_ihm_sphere_obj_site.cartn_x");
-  if (auto* arr = datablock->get_arr("_ihm_sphere_obj_site.asym_id")) {
-    for (unsigned i = 0, n = arr->size(); i != n; ++i) {
-      info.bead_asym_ids.insert(arr->as_s(i));
+  bool const has_beads =
+      datablock->get_arr("_ihm_sphere_obj_site.cartn_x") ||
+      datablock->get_arr("_ihm_gaussian_obj_site.mean_cartn_x");
+  for (auto* key :
+      {"_ihm_sphere_obj_site.asym_id", "_ihm_gaussian_obj_site.asym_id"}) {
+    if (auto* arr = datablock->get_arr(key)) {
+      for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+        info.bead_asym_ids.insert(arr->as_s(i));
+      }
     }
   }
 
@@ -2558,8 +2658,7 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   }
 
   // after bonding, so that distance-based bonding skips the beads
-  if (has_beads &&
-      read_ihm_sphere_obj_site(G, *datablock, *I, info, model_to_state)) {
+  if (has_beads && read_ihm_beads(G, *datablock, *I, info, model_to_state)) {
     if (!SettingGetGlobal_b(G, cSetting_retain_order)) {
       ObjectMoleculeSort(I);
     }

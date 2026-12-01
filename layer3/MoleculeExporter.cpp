@@ -499,7 +499,8 @@ struct MoleculeExporterPDB : public MoleculeExporter {
     writeTER(m_iter.getAtomInfo());
 
     CoordSetAtomToPDBStrVLA(G, &m_buffer, &m_offset, m_iter.getAtomInfo(),
-        m_coord, getTmpID() - 1, &m_pdb_info, m_mat_full.ptr);
+        m_iter.cs->getAnisou(m_iter.getIdx()), m_coord, getTmpID() - 1,
+        &m_pdb_info, m_mat_full.ptr);
   }
 
   void writeBonds() override {
@@ -1378,9 +1379,9 @@ struct MoleculeExporterMAE : public MoleculeExporter {
 
     // ANISOU
     if (m_has_anisou) {
-      if (ai->has_anisou()) {
+      if (auto const* U = m_iter.cs->getAnisou(m_iter.getIdx())) {
         float anisou[6];
-        std::copy_n(ai->get_anisou(), 6, anisou);
+        std::copy_n(U, 6, anisou);
 
         if (m_mat_full.ptr) {
           RotateU(m_mat_full.ptr, anisou);
@@ -2149,8 +2150,8 @@ protected:
   }
 
   void writeAtom() override {
-    PyObject *atom = CoordSetAtomToChemPyAtom(G,
-        m_iter.getAtomInfo(), m_iter.obj, m_coord, getRefPtr(),
+    PyObject* atom = CoordSetAtomToChemPyAtom(G, m_iter.getAtomInfo(),
+        m_iter.cs->getAnisou(m_iter.getIdx()), m_iter.obj, m_coord, getRefPtr(),
         m_iter.getAtm(), m_mat_full.ptr);
 
     if (atom) {

@@ -29,7 +29,9 @@ Z* -------------------------------------------------------------------
 #include "pymol/memory.h"
 #include "pymol/zstring_view.h"
 
+#include <array>
 #include <type_traits>
+#include <vector>
 
 #define COORD_SET_HAS_ANISOU 0x01
 
@@ -84,6 +86,13 @@ struct CoordSet : CObjectState {
     return const_cast<CoordSet*>(this)->getAtomInfo(idx);
   }
 
+  /**
+   * @param idx Coordinate index
+   * @return U tensor of the atom at `idx` in this state (see `Anisou`), else
+   * the atom's `AtomInfoType::anisou`, nullptr if it has none
+   */
+  const float* getAnisou(int idx) const;
+
   // true if any atom in this coord set has any of the reps in "bitmask" shown
   bool hasRep(int bitmask) {
     if (Obj->RepVisCache & bitmask)
@@ -117,6 +126,10 @@ struct CoordSet : CObjectState {
   pymol::copyable_ptr<CSetting> Setting;
   int PeriodicBoxType = NoPeriodicity;
   int tmp_index = 0;                /* for saving */
+
+  /// Per-index U tensors (U11, U22, U33, U12, U13, U23) of this state that
+  /// override `AtomInfoType::anisou`. Empty if none; zero entries are unset.
+  std::vector<std::array<float, 6>> Anisou;
 
   /* not saved in state */
 
@@ -183,7 +196,7 @@ PyObject *CoordSetAsPyList(CoordSet * I);
 int CoordSetFromPyList(PyMOLGlobals * G, PyObject * list, CoordSet ** cs);
 
 void CoordSetAtomToPDBStrVLA(PyMOLGlobals * G, char **charVLA, int *c,
-                             const AtomInfoType * ai,
+                             const AtomInfoType * ai, const float* anisou_in,
                              const float *v, int cnt,
                              const PDBInfoRec * pdb_info,
                              const double *matrix);
@@ -202,7 +215,8 @@ bool CoordSetInsureOrthogonal(PyMOLGlobals * G,
     bool quiet=true);
 
 void CoordSetGetAverage(const CoordSet * I, float *v0);
-PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai, ObjectMolecule * obj,
+PyObject *CoordSetAtomToChemPyAtom(PyMOLGlobals * G, AtomInfoType * ai,
+                                   const float* anisou, ObjectMolecule * obj,
                                    const float *v, const float *ref, int index, const double *matrix);
 int CoordSetGetAtomVertex(const CoordSet * I, int at, float *v);
 int CoordSetGetAtomTxfVertex(const CoordSet * I, int at, float *v);

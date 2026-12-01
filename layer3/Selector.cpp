@@ -6255,6 +6255,10 @@ int SelectorCreateObjectMolecule(PyMOLGlobals * G, SelectorID_t sele, const char
             if(CoordSetGetAtomVertex(cs1, at, cs2->coordPtr(c))) {
               a2 = cs->IdxToAtm[I->Table[a].index];     /* actual merged atom index */
               cs2->IdxToAtm[c] = a2;
+              if (!cs1->Anisou.empty()) {
+                cs2->Anisou.resize(nAtom);
+                cs2->Anisou[c] = cs1->Anisou[cs1->atmToIdx(at)];
+              }
               c++;
             }
           }
