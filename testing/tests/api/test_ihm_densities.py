@@ -339,18 +339,20 @@ SUMMARY = [
 def test_fetch_ihm_model_and_summary(web: FakeWeb, tmp_path: Path,
                                      capsys: pytest.CaptureFixture[str]) -> None:
     assert cmd.fetch_ihm(str(CIF), path=str(tmp_path)) == 'ihm1'
-    assert cmd.get_names('all') == ['ihm1']
+    assert cmd.get_names('all') == ['ihm1', 'ihm1_xl_satisfied',
+                                    'ihm1_crosslinks']
     assert cmd.count_states('ihm1') == 3
     assert cmd.count_atoms('ihm1 and state 3') == 3
     assert web.log == []
     out = capsys.readouterr().out.splitlines()
     assert out[:3] == SUMMARY
     assert 'densities=1' in out[3]
+    assert 'cross-links satisfied' in out[4]
 
 
 def test_fetch_ihm_densities_option(web: FakeWeb, tmp_path: Path,
                                     capsys: pytest.CaptureFixture[str]) -> None:
-    assert cmd.fetch_ihm(str(CIF), name='m', densities=1,
+    assert cmd.fetch_ihm(str(CIF), name='m', crosslinks=0, densities=1,
                          path=str(tmp_path)) == 'm'
     assert cmd.get_names('all') == ['m'] + [
         'm' + n[4:] for n in ALL_MAPS] + ['m_e1', 'm_e2', 'm_densities']
@@ -359,10 +361,11 @@ def test_fetch_ihm_densities_option(web: FakeWeb, tmp_path: Path,
 
 
 def test_fetch_ihm_again_adds_densities(web: FakeWeb, tmp_path: Path) -> None:
-    cmd.fetch_ihm(str(CIF), path=str(tmp_path))
+    cmd.fetch_ihm(str(CIF), crosslinks=0, path=str(tmp_path))
     cmd.alter('ihm1', 'b = 42')
-    cmd.fetch_ihm(str(CIF), densities=1, chain='B', path=str(tmp_path))
-    cmd.fetch_ihm(str(CIF), densities=1, chain='B', path=str(tmp_path))
+    for _ in range(2):
+        cmd.fetch_ihm(str(CIF), crosslinks=0, densities=1, chain='B',
+                      path=str(tmp_path))
     assert cmd.count_atoms('ihm1 and b = 42') == cmd.count_atoms('ihm1') > 0
     assert sorted(cmd.get_names('all')) == [
         'ihm1', 'ihm1_densities', 'ihm1_e1', 'ihm1_e1_B', 'ihm1_e2',
@@ -434,7 +437,8 @@ def test_fetch_ihm_rejects_invalid_pdb_id(tmp_path: Path, code: str) -> None:
 
 
 def test_fetch_ihm_command_line(web: FakeWeb, tmp_path: Path) -> None:
-    cmd.do(f'fetch_ihm {CIF}, densities=1, chain=A, path={tmp_path}')
+    cmd.do(f'fetch_ihm {CIF}, crosslinks=0, densities=1, chain=A,'
+           f' path={tmp_path}')
     assert cmd.get_names('all') == ['ihm1', 'ihm1_e1_A_1-50',
                                     'ihm1_e1_A_51-100', 'ihm1_e2_A',
                                     'ihm1_e1', 'ihm1_e2', 'ihm1_densities']
@@ -455,5 +459,5 @@ def test_fetch_ihm_binary_cif(web: FakeWeb, tmp_path: Path,
     assert cmd.count_states('ihm1') == 3
     assert capsys.readouterr().out.splitlines()[:3] == SUMMARY
     assert sorted(cmd.get_names('all')) == [
-        'ihm1', 'ihm1_densities', 'ihm1_e1', 'ihm1_e1_B', 'ihm1_e2',
-        'ihm1_e2_B']
+        'ihm1', 'ihm1_crosslinks', 'ihm1_densities', 'ihm1_e1', 'ihm1_e1_B',
+        'ihm1_e2', 'ihm1_e2_B', 'ihm1_xl_satisfied']

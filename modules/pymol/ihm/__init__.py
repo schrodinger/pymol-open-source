@@ -1,6 +1,7 @@
 """Integrative/hybrid methods (IHM) entries: the ``fetch_ihm`` command.
 
 - ``cif``: reading the entry's mmCIF or BinaryCIF
+- ``crosslinks``: cross-link restraints, shown as distance objects
 - ``densities``: localization densities, loaded as maps
 - ``remote``: fetching the files that an entry refers to, like a Zenodo
   archive
@@ -89,12 +90,14 @@ def _summary(block: cif.CifCategories, entry: str,
     return lines
 
 
-def _fetch_ihm(code: str, name: str, densities: int, chain: str,
-               max_size: float, zoom: int, path: str, quiet: int,
+def _fetch_ihm(code: str, name: str, crosslinks: int, densities: int,
+               chain: str, max_size: float, zoom: int, path: str, quiet: int,
                _self=cmd) -> str:
+    from .crosslinks import NoCrossLinks, show_crosslinks
     entry, cif_file, local = cif.entry_file(code, path, quiet, _self)
     name = _self.get_legal_name(name or entry)
-    block = cif.read_categories(_self.file_read(cif_file), CATEGORIES)
+    data = _self.file_read(cif_file)
+    block = cif.read_categories(data, CATEGORIES)
     listed = densities_from(block)
     if cif.rows(block, '_ihm_model_list'):
         for line in _summary(block, entry, listed):
@@ -117,41 +120,51 @@ def _fetch_ihm(code: str, name: str, densities: int, chain: str,
 
     if name not in _self.get_names('objects'):
         _self.load(cif_file, name, zoom=zoom, quiet=quiet)
+    if crosslinks:
+        try:
+            show_crosslinks(code, name, data, chain, _self)
+        except NoCrossLinks as e:
+            if e.chain:
+                print(f' IHM: {e.message}')
     if plan and not load_densities(plan, name, 0, quiet, _self):
         colorprinting.warning(
             f' IHM: could not fetch localization densities of {code}')
     return name
 
 
-def fetch_ihm(code: str, name: str = '', densities: int = 0,
-              chain: str = '', max_size: float = 100.0, zoom: int = -1,
-              path: str = '', async_: int = 0, quiet: int = 1, *,
-              _self=cmd, **kwargs: Any) -> str | None:
+def fetch_ihm(code: str, name: str = '', crosslinks: int = 1,
+              densities: int = 0, chain: str = '', max_size: float = 100.0,
+              zoom: int = -1, path: str = '', async_: int = 0, quiet: int = 1,
+              *, _self=cmd, **kwargs: Any) -> str | None:
     '''
 DESCRIPTION
 
-    "fetch_ihm" loads an integrative (IHM) entry from the PDB and prints a
-    summary of its models, ensembles and cross-links. With densities=1 it
-    also loads the localization densities of its ensembles: probability
-    maps per chain that are not in the mmCIF but usually in a Zenodo
-    archive.
+    "fetch_ihm" loads an integrative (IHM) entry from the PDB, prints a
+    summary of its models, ensembles and cross-links, and shows the
+    cross-links colored by whether they are satisfied in each state. With
+    densities=1 it also loads the localization densities of its ensembles:
+    probability maps per chain that are not in the mmCIF but usually in a
+    Zenodo archive.
 
 USAGE
 
-    fetch_ihm code [, name [, densities [, chain [, max_size [, zoom
-        [, path [, async ]]]]]]]
+    fetch_ihm code [, name [, crosslinks [, densities [, chain [, max_size
+        [, zoom [, path [, async ]]]]]]]]
 
 ARGUMENTS
 
     code = str: PDB ID (like 8zz1) or the file name of an IHM mmCIF
 
-    name = str: name of the model object, and the prefix of the density
-    maps; an existing object of that name is kept {default: entry ID}
+    name = str: name of the model object, and the prefix of the cross-link
+    and density objects; an existing object of that name is kept
+    {default: entry ID}
+
+    crosslinks = 0/1: show cross-link restraints {default: 1}
 
     densities = 0/1: load localization densities {default: 0}
 
-    chain = str: chains (asym IDs) to load densities for, like "A B"
-    {default: all}
+    chain = str: chains (asym IDs) to load densities for and to show
+    cross-links of (either end), like "A B" {default: all}
 
     max_size = float: largest density download in MB, 0 for no limit, which
     also allows downloads whose size the server does not tell
@@ -165,6 +178,16 @@ ARGUMENTS
 
 NOTES
 
+    Cross-links are distance objects, <name>_xl_satisfied (blue) and
+    <name>_xl_violated (red) per state, grouped under <name>_crosslinks
+    and replaced when fetch_ihm runs again. Each end is the named atom
+    (by-atom restraints), else CA of an atomic residue, else the bead that
+    covers the residue. As in the PDB-IHM validation report, by-feature
+    restraints are satisfied if the bead surfaces are within the
+    threshold, others by center distance. Of ambiguous restraints (like
+    for copies of a subunit) with conditional ANY, only the closest one is
+    shown.
+
     Density maps are named <name>_e<ensemble>_<chain>, plus the residue
     range when a chain has several densities in one ensemble, and grouped
     by ensemble under <name>_densities. Running fetch_ihm again replaces
@@ -176,18 +199,20 @@ EXAMPLES
 
     fetch_ihm 8zz1
     fetch_ihm 8zz1, densities=1
+    fetch_ihm 8zz1, crosslinks=0
     fetch_ihm 8zzc, densities=1, chain=A B, max_size=0
 
 SEE ALSO
 
     fetch, isosurface, volume
     '''
-    densities, max_size, zoom = int(densities), float(max_size), int(zoom)
+    crosslinks, densities = int(crosslinks), int(densities)
+    max_size, zoom = float(max_size), int(zoom)
     async_, quiet = int(kwargs.pop('async', async_)), int(quiet)
     if kwargs:
         raise CmdException('unknown argument: ' + ', '.join(kwargs))
-    args = (os.fspath(code), name, densities, chain, max_size, zoom,
-            path or _self.get('fetch_path') or '.', quiet, _self)
+    args = (os.fspath(code), name, crosslinks, densities, chain, max_size,
+            zoom, path or _self.get('fetch_path') or '.', quiet, _self)
     if async_:
         _self.async_(_fetch_ihm, *args, _self=_self)
         return None
