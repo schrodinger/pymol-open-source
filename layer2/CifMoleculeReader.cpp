@@ -15,6 +15,8 @@
 #include <vector>
 #include <memory>
 #include <array>
+#include <tuple>
+#include <utility>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -134,6 +136,7 @@ struct CifContentInfo {
   std::set<lexidx_t> chains_filter;
   std::set<std::string> polypeptide_entities; // entity ids
   std::map<std::string, seqvec_t> sequences;  // entity_id -> [resn1, resn2, ...]
+  std::set<std::string> bead_asym_ids;        // asym ids with IHM sphere beads
 
   // _pdbx_poly_seq_scheme: label_asym_id -> (label_seq_id -> auth numbering)
   struct SeqSchemeEntry {
@@ -1051,15 +1054,32 @@ public:
 };
 
 /**
+ * Map IHM model ids to states in `_ihm_model_list` order, so `_atom_site`
+ * and coarse-grained bead tables of the same model share a state.
+ * @param model_to_state Mapper to seed (no-op if it keeps model numbers)
+ */
+static void seed_ihm_model_states(
+    const pymol::cif_data& data, ModelStateMapper& model_to_state)
+{
+  if (auto* arr = data.get_arr("_ihm_model_list.model_id")) {
+    for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+      model_to_state(arr->as_i(i, 1));
+    }
+  }
+}
+
+/**
  * Read ATOM_SITE
  *
  * atInfoPtr: atom info array to fill
  * info: data content configuration to populate with collected information
+ * model_to_state: model number to state mapper, shared with IHM beads
  *
  * return: models as VLA of coordinate sets
  */
 static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
-    AtomInfoType** atInfoPtr, CifContentInfo& info, bool discrete, bool quiet)
+    AtomInfoType** atInfoPtr, CifContentInfo& info,
+    ModelStateMapper& model_to_state, bool discrete, bool quiet)
 {
 
   const cif_array *arr_x, *arr_y, *arr_z;
@@ -1121,7 +1141,8 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
   arr_q           = data->get_opt("_atom_site?occupancy");
   arr_ID          = data->get_opt("_atom_site.id",
                                   "_atom_site_label");
-  arr_mod_num     = data->get_opt("_atom_site.pdbx_pdb_model_num");
+  arr_mod_num =
+      data->get_opt("_atom_site.pdbx_pdb_model_num", "_atom_site.ihm_model_id");
   arr_entity_id   = data->get_arr("_atom_site.label_entity_id"); // nullptr
 
   const cif_array * arr_color = data->get_arr("_atom_site.pymol_color");
@@ -1136,7 +1157,6 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
   if (!arr_chain)
     arr_chain = arr_segi;
 
-  ModelStateMapper model_to_state(!SettingGetGlobal_i(G, cSetting_pdb_honor_model_number));
   int nrows = arr_x->size();
   AtomInfoType *ai;
   int atomCount = 0;
@@ -1281,11 +1301,28 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
 }
 
 /**
+ * Read monomer sequences of all polymer entities from `_entity_poly_seq`
+ * @param[out] sequences entity_id -> [resn1, resn2, ...]
+ */
+static void read_entity_poly_seq(
+    const pymol::cif_data& data, std::map<std::string, seqvec_t>& sequences)
+{
+  const cif_array *arr_entity_id, *arr_num, *arr_mon_id;
+  if ((arr_entity_id = data.get_arr("_entity_poly_seq.entity_id")) &&
+      (arr_num = data.get_arr("_entity_poly_seq.num")) &&
+      (arr_mon_id = data.get_arr("_entity_poly_seq.mon_id"))) {
+    for (unsigned i = 0, n = arr_entity_id->size(); i < n; i++) {
+      sequences[arr_entity_id->as_s(i)].set(
+          arr_num->as_i(i), arr_mon_id->as_s(i));
+    }
+  }
+}
+
+/**
  * Update `info` with entity polymer information
  */
 static bool read_entity_poly(PyMOLGlobals * G, const pymol::cif_data * data, CifContentInfo &info) {
-  const cif_array *arr_entity_id = nullptr, *arr_type = nullptr,
-        *arr_num = nullptr, *arr_mon_id = nullptr;
+  const cif_array *arr_entity_id = nullptr, *arr_type = nullptr;
 
   if (!(arr_entity_id     = data->get_arr("_entity_poly.entity_id")) ||
       !(arr_type          = data->get_arr("_entity_poly.type")))
@@ -1324,16 +1361,7 @@ static bool read_entity_poly(PyMOLGlobals * G, const pymol::cif_data * data, Cif
   }
 
   if (!arr_seq_one_letter) {
-    // sequences
-    if ((arr_entity_id     = data->get_arr("_entity_poly_seq.entity_id")) &&
-        (arr_num           = data->get_arr("_entity_poly_seq.num")) &&
-        (arr_mon_id        = data->get_arr("_entity_poly_seq.mon_id"))) {
-      for (unsigned i = 0, n = arr_entity_id->size(); i < n; i++) {
-        info.sequences[arr_entity_id->as_s(i)].set(
-            arr_num->as_i(i),
-            arr_mon_id->as_s(i));
-      }
-    }
+    read_entity_poly_seq(*data, info.sequences);
   }
 
   return true;
@@ -1493,7 +1521,10 @@ static bool add_missing_ca(PyMOLGlobals * G,
       current_scheme = nullptr;
       current_entity_id = entity_id;
 
-      if (info.is_polypeptide(entity_id) && !info.is_excluded_chain(atInfo[i].segi)) {
+      // beads cover the residues missing from _atom_site in IHM chains
+      if (info.is_polypeptide(entity_id) &&
+          !info.is_excluded_chain(atInfo[i].segi) &&
+          !info.bead_asym_ids.count(LexStr(G, atInfo[i].segi))) {
         // get new sequence
         auto it = info.sequences.find(entity_id);
         if (it != info.sequences.end()) {
@@ -2129,6 +2160,222 @@ static pymol::vla<BondType> read_pymol_bond(PyMOLGlobals * G, const pymol::cif_d
   return bondvla;
 }
 
+/// Atom name of an IHM coarse-grained sphere bead
+constexpr const char* IHM_BEAD_NAME = "BEAD";
+/// Residue name of a bead covering several residues (as in IMP's PDB output)
+constexpr const char* IHM_MULTI_RESIDUE_BEAD_RESN = "BEA";
+
+/**
+ * Author chain and residue number of one polymer residue
+ */
+struct AuthResidue {
+  std::string chain;
+  int resv;
+  char inscode;
+};
+
+/// (label asym_id, label seq_id) -> author residue
+using AuthResidueMap = std::map<std::pair<std::string, int>, AuthResidue>;
+
+/**
+ * Label residue range of one bead row, to bond sequence neighbors
+ */
+struct IhmBeadSpan {
+  std::string asym_id;
+  int state; ///< models may split a chain differently, so bond per state
+  int seq_id_begin;
+  int seq_id_end;
+  int atm;
+};
+
+/**
+ * Bond beads whose residue ranges are adjacent in the same chain and state
+ * @param spans Residue ranges of all bead rows (gets sorted)
+ */
+static void bond_adjacent_beads(
+    ObjectMolecule& I, std::vector<IhmBeadSpan>& spans)
+{
+  std::sort(spans.begin(), spans.end(),
+      [](const IhmBeadSpan& a, const IhmBeadSpan& b) {
+        return std::tie(a.asym_id, a.state, a.seq_id_begin, a.seq_id_end) <
+               std::tie(b.asym_id, b.state, b.seq_id_begin, b.seq_id_end);
+      });
+  std::set<std::pair<int, int>> bonds; // merged beads repeat in every state
+  for (std::size_t i = 1; i < spans.size(); ++i) {
+    auto const &prev = spans[i - 1], &next = spans[i];
+    if (prev.asym_id == next.asym_id && prev.state == next.state &&
+        prev.seq_id_end + 1 == next.seq_id_begin) {
+      bonds.emplace(std::minmax(prev.atm, next.atm));
+    }
+  }
+  I.Bond.reserve(I.NBond + bonds.size());
+  for (auto const& [atm1, atm2] : bonds) {
+    ObjectMoleculeAddBond2(&I, atm1, atm2, 1);
+  }
+  I.Bond.resize(I.NBond);
+}
+
+/**
+ * Read the label to author residue mapping of `_pdbx_poly_seq_scheme`, so
+ * beads get the chain and resi that `_atom_site` atoms get with cif_use_auth.
+ */
+static AuthResidueMap read_poly_seq_scheme_auth(const pymol::cif_data& data)
+{
+  AuthResidueMap residues;
+  const cif_array *arr_asym_id, *arr_seq_id, *arr_auth_seq, *arr_strand;
+  if (!(arr_asym_id = data.get_arr("_pdbx_poly_seq_scheme.asym_id")) ||
+      !(arr_seq_id = data.get_arr("_pdbx_poly_seq_scheme.seq_id")) ||
+      !(arr_auth_seq = data.get_arr("_pdbx_poly_seq_scheme.pdb_seq_num")) ||
+      !(arr_strand = data.get_arr("_pdbx_poly_seq_scheme.pdb_strand_id"))) {
+    return residues;
+  }
+
+  auto* arr_ins_code = data.get_opt("_pdbx_poly_seq_scheme.pdb_ins_code");
+  for (unsigned i = 0, n = arr_asym_id->size(); i != n; ++i) {
+    if (arr_strand->is_missing(i) || arr_auth_seq->is_missing(i)) {
+      continue;
+    }
+    residues[{arr_asym_id->as_s(i), arr_seq_id->as_i(i)}] = {
+        arr_strand->as_s(i), arr_auth_seq->as_i(i), arr_ins_code->as_s(i)[0]};
+  }
+  return residues;
+}
+
+/**
+ * Append the coarse-grained beads of `_ihm_sphere_obj_site`, one atom per bead,
+ * merged across models by (asym_id, seq_id_begin, seq_id_end). A bead is named
+ * BEAD, has segi = asym_id, chain/resi of its first residue as for
+ * `_atom_site`, resn of that residue (BEA if it covers several), vdw =
+ * object_radius, b = rmsf, and properties seq_id_begin/seq_id_end with its
+ * label seq_id range. Beads show as spheres, bonded to sequence neighbors.
+ * @param I Object to append bead atoms, coordinates and bonds to (unsorted)
+ * @param info Chain filter and cif_use_auth
+ * @param model_to_state Model id to state mapper shared with `_atom_site`
+ * @return False if there are no beads or a model id is invalid
+ */
+static bool read_ihm_sphere_obj_site(PyMOLGlobals* G,
+    const pymol::cif_data& data, ObjectMolecule& I, const CifContentInfo& info,
+    ModelStateMapper& model_to_state)
+{
+  const cif_array *arr_x, *arr_y, *arr_z;
+  if (!(arr_x = data.get_arr("_ihm_sphere_obj_site.cartn_x")) ||
+      !(arr_y = data.get_arr("_ihm_sphere_obj_site.cartn_y")) ||
+      !(arr_z = data.get_arr("_ihm_sphere_obj_site.cartn_z"))) {
+    return false;
+  }
+
+  auto* arr_id = data.get_opt("_ihm_sphere_obj_site.id");
+  auto* arr_entity_id = data.get_opt("_ihm_sphere_obj_site.entity_id");
+  auto* arr_seq_begin = data.get_opt("_ihm_sphere_obj_site.seq_id_begin");
+  auto* arr_seq_end = data.get_opt("_ihm_sphere_obj_site.seq_id_end");
+  auto* arr_asym_id = data.get_opt("_ihm_sphere_obj_site.asym_id");
+  auto* arr_radius = data.get_opt("_ihm_sphere_obj_site.object_radius");
+  auto* arr_rmsf = data.get_opt("_ihm_sphere_obj_site.rmsf");
+  auto* arr_model_id = data.get_opt("_ihm_sphere_obj_site.model_id");
+
+  unsigned const nrows = arr_x->size();
+  std::vector<int> states(nrows);
+  for (unsigned i = 0; i != nrows; ++i) {
+    if ((states[i] = model_to_state(arr_model_id->as_i(i, 1))) < 1) {
+      PRINTFB(G, FB_ObjectMolecule, FB_Errors)
+      " Error: model numbers < 1 not supported: %d\n", states[i] ENDFB(G);
+      return false;
+    }
+  }
+
+  std::map<std::string, seqvec_t> sequences;
+  read_entity_poly_seq(data, sequences);
+  auto const auth_residues =
+      info.use_auth ? read_poly_seq_scheme_auth(data) : AuthResidueMap();
+
+  int natom = I.NAtom;
+  int id_offset = 0; // bead ids continue after the _atom_site ids
+  for (int a = 0; a != natom; ++a) {
+    id_offset = std::max(id_offset, I.AtomInfo[a].id);
+  }
+  I.AtomInfo.reserve(natom + nrows);
+
+  // (asym_id, seq_id_begin, seq_id_end) -> bead atom and the last state it got
+  std::map<std::tuple<std::string, int, int>, std::pair<int, int>> merged;
+  std::vector<IhmBeadSpan> spans;
+
+  for (unsigned i = 0; i != nrows; ++i) {
+    const char* asym_id = arr_asym_id->as_s(i);
+    if (info.is_excluded_chain(asym_id)) {
+      continue;
+    }
+
+    int const state = states[i];
+    int const begin = arr_seq_begin->as_i(i);
+    int const end = arr_seq_end->as_i(i, begin);
+    auto& [atm, merged_state] = merged[{asym_id, begin, end}];
+
+    if (I.DiscreteFlag || !merged_state || merged_state == state) {
+      atm = natom++;
+      auto& ai = *I.AtomInfo.check(atm);
+      ai.rank = atm;
+      ai.id = id_offset + arr_id->as_i(i, i + 1);
+      ai.elem[0] = 'C';
+      ai.name = LexIdx(G, IHM_BEAD_NAME);
+      ai.segi = LexIdx(G, asym_id);
+
+      auto const auth = auth_residues.find({asym_id, begin});
+      if (auth != auth_residues.end()) {
+        ai.chain = LexIdx(G, auth->second.chain.c_str());
+        ai.resv = auth->second.resv;
+        ai.setInscode(auth->second.inscode);
+      } else {
+        ai.chain = LexIdx(G, asym_id);
+        ai.resv = begin;
+      }
+
+      const char* resn = IHM_MULTI_RESIDUE_BEAD_RESN;
+      if (begin == end) {
+        auto const seq = sequences.find(arr_entity_id->as_s(i));
+        resn = seq != sequences.end() ? seq->second.get(begin) : nullptr;
+        resn = resn ? resn : "UNK";
+      }
+      ai.resn = LexIdx(G, resn);
+
+      ai.b = arr_rmsf->as_d(i);
+      ai.q = 1.0f;
+      ai.vdw = arr_radius->as_f(i);
+      ai.visRep = cRepSphereBit;
+      ai.flags = cAtomFlag_inorganic; // suppress auto_show_classified
+      AtomInfoAssignParameters(G, &ai);
+      AtomInfoAssignColors(G, &ai);
+      AtomInfoSetEntityId(G, &ai, arr_entity_id->as_s(i));
+      PropertySet(G, &ai, "seq_id_begin", begin);
+      PropertySet(G, &ai, "seq_id_end", end);
+    }
+    merged_state = state;
+    spans.push_back({asym_id, state, begin, end, atm});
+
+    if (I.NCSet < state) {
+      I.CSet.resize(state);
+      I.NCSet = state;
+    }
+    auto*& cset = I.CSet[state - 1];
+    if (!cset) {
+      cset = CoordSetNew(G);
+      cset->Obj = &I;
+    }
+    int const idx = cset->NIndex;
+    cset->setNIndex(idx + 1);
+    float* coord = cset->coordPtr(idx);
+    coord[0] = arr_x->as_f(i);
+    coord[1] = arr_y->as_f(i);
+    coord[2] = arr_z->as_f(i);
+    cset->IdxToAtm[idx] = atm;
+  }
+
+  bond_adjacent_beads(I, spans);
+  I.AtomInfo.resize(natom);
+  I.NAtom = natom;
+  I.updateAtmToIdx();
+  return true;
+}
+
 /**
  * Create a new (multi-state) object-molecule from datablock
  */
@@ -2158,9 +2405,23 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   ObjectMolecule * I = new ObjectMolecule(G, (discrete > 0));
   I->Color = AtomInfoUpdateAutoColor(G);
 
+  ModelStateMapper model_to_state(
+      !SettingGetGlobal_i(G, cSetting_pdb_honor_model_number));
+  seed_ihm_model_states(*datablock, model_to_state);
+
+  // IHM coarse-grained beads, appended after _atom_site bonding below
+  bool const has_beads = datablock->get_arr("_ihm_sphere_obj_site.cartn_x");
+  if (auto* arr = datablock->get_arr("_ihm_sphere_obj_site.asym_id")) {
+    for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+      info.bead_asym_ids.insert(arr->as_s(i));
+    }
+  }
+
   // read coordsets from datablock
-  if ((csets = read_atom_site(
-           G, datablock, &I->AtomInfo, info, I->DiscreteFlag, quiet))) {
+  csets = read_atom_site(
+      G, datablock, &I->AtomInfo, info, model_to_state, I->DiscreteFlag, quiet);
+  bool const has_atom_site = csets;
+  if (has_atom_site) {
     // anisou
     read_atom_site_aniso(G, datablock, I->AtomInfo);
 
@@ -2180,6 +2441,10 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
     }
   } else if ((csets = read_chem_comp_atom_model(G, datablock, &I->AtomInfo))) {
     info.type = CIF_CHEM_COMP;
+  } else if (has_beads) {
+    info.type = CIF_MMCIF;
+    I->AtomInfo.resize(0); // drop the constructor's preallocation
+    csets = VLACalloc(CoordSet*, 0);
   } else {
     DeleteP(I);
     return nullptr;
@@ -2292,6 +2557,17 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
     }
   }
 
+  // after bonding, so that distance-based bonding skips the beads
+  if (has_beads &&
+      read_ihm_sphere_obj_site(G, *datablock, *I, info, model_to_state)) {
+    if (!SettingGetGlobal_b(G, cSetting_retain_order)) {
+      ObjectMoleculeSort(I);
+    }
+    for (int a = 0; !cset && a < I->NCSet; ++a) {
+      cset = I->CSet[a];
+    }
+  }
+
   // assemblies
   if (cset && !info.chains_filter.empty()) {
     PRINTFB(G, FB_Executive, FB_Details)
@@ -2311,7 +2587,8 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   ObjectMoleculeAutoDisableAtomNameWildcard(I);
 
   // hetatm classification if `group_PDB` record missing
-  if (info.type == CIF_MMCIF && !datablock->get_arr("_atom_site.group_pdb")) {
+  if (info.type == CIF_MMCIF && has_atom_site &&
+      !datablock->get_arr("_atom_site.group_pdb")) {
     I->need_hetatm_classification = true;
   }
 
