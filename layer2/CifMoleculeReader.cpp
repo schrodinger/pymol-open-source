@@ -1071,6 +1071,57 @@ static void seed_ihm_model_states(
 }
 
 /**
+ * Title each IHM model's state "<ensemble_name>: <model_name>", taking the
+ * first `_ihm_ensemble_info` row whose model group holds the model, or the
+ * model name alone if no ensemble does.
+ * @param model_to_state Mapper seeded by seed_ihm_model_states
+ */
+static void read_ihm_state_titles(const pymol::cif_data& data,
+    ObjectMolecule& I, ModelStateMapper& model_to_state)
+{
+  auto* arr_model_id = data.get_arr("_ihm_model_list.model_id");
+  if (!arr_model_id) {
+    return;
+  }
+
+  std::multimap<int, int> group_models;
+  auto* arr_link_group = data.get_arr("_ihm_model_group_link.group_id");
+  auto* arr_link_model = data.get_opt("_ihm_model_group_link.model_id");
+  unsigned const n_links = arr_link_group ? arr_link_group->size() : 0;
+  for (unsigned i = 0; i != n_links; ++i) {
+    group_models.emplace(arr_link_group->as_i(i), arr_link_model->as_i(i));
+  }
+
+  std::map<int, std::string> model_ensemble;
+  auto* arr_ens_group = data.get_arr("_ihm_ensemble_info.model_group_id");
+  auto* arr_ens_name = data.get_opt("_ihm_ensemble_info.ensemble_name");
+  unsigned const n_ensembles = arr_ens_group ? arr_ens_group->size() : 0;
+  for (unsigned i = 0; i != n_ensembles; ++i) {
+    std::string const name = arr_ens_name->as_s(i);
+    if (name.empty()) {
+      continue;
+    }
+    auto [first, last] = group_models.equal_range(arr_ens_group->as_i(i));
+    for (auto it = first; it != last; ++it) {
+      model_ensemble.try_emplace(it->second, name);
+    }
+  }
+
+  auto* arr_model_name = data.get_opt("_ihm_model_list.model_name");
+  for (unsigned i = 0, n = arr_model_id->size(); i != n; ++i) {
+    int const model = arr_model_id->as_i(i, 1);
+    std::string title = arr_model_name->as_s(i);
+    if (auto it = model_ensemble.find(model); it != model_ensemble.end()) {
+      title = title.empty() ? it->second : it->second + ": " + title;
+    }
+    int const state = model_to_state(model);
+    if (!title.empty() && state >= 1 && state <= I.NCSet && I.CSet[state - 1]) {
+      I.CSet[state - 1]->setTitle(title);
+    }
+  }
+}
+
+/**
  * Read ATOM_SITE
  *
  * atInfoPtr: atom info array to fill
@@ -2666,6 +2717,8 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
       cset = I->CSet[a];
     }
   }
+
+  read_ihm_state_titles(*datablock, *I, model_to_state);
 
   // assemblies
   if (cset && !info.chains_filter.empty()) {

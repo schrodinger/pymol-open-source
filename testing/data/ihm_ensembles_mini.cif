@@ -1,0 +1,69 @@
+data_ihm_ensembles_mini
+#
+_entry.id ihm_ensembles_mini
+_struct.title 'Hand-written IHM test: model names and ensembles for state titles'
+#
+loop_
+_ihm_model_list.model_id
+_ihm_model_list.model_name
+_ihm_model_list.assembly_id
+_ihm_model_list.protocol_id
+_ihm_model_list.representation_id
+2 'second model' 1 1 1
+1 'best scoring model' 1 1 1
+3 outlier 1 1 1
+4 . 1 1 1
+#
+loop_
+_ihm_model_group.id
+_ihm_model_group.name
+_ihm_model_group.details
+1 'Cluster 1' .
+2 'Cluster 2' .
+3 'All clustered' .
+4 Unclustered .
+#
+loop_
+_ihm_model_group_link.group_id
+_ihm_model_group_link.model_id
+1 1
+2 2
+2 4
+3 1
+3 2
+3 4
+4 3
+#
+loop_
+_ihm_ensemble_info.ensemble_id
+_ihm_ensemble_info.ensemble_name
+_ihm_ensemble_info.post_process_id
+_ihm_ensemble_info.model_group_id
+_ihm_ensemble_info.ensemble_clustering_method
+_ihm_ensemble_info.ensemble_clustering_feature
+_ihm_ensemble_info.num_ensemble_models
+_ihm_ensemble_info.num_ensemble_models_deposited
+_ihm_ensemble_info.ensemble_precision_value
+_ihm_ensemble_info.ensemble_file_id
+1 'Cluster 1' . 1 . . 1 1 . .
+2 'Cluster 2' . 2 . . 2 2 . .
+3 'All clustered' . 3 . . 3 3 . .
+4 'Density only' . . . . 10 0 . .
+#
+loop_
+_ihm_sphere_obj_site.id
+_ihm_sphere_obj_site.entity_id
+_ihm_sphere_obj_site.seq_id_begin
+_ihm_sphere_obj_site.seq_id_end
+_ihm_sphere_obj_site.asym_id
+_ihm_sphere_obj_site.Cartn_x
+_ihm_sphere_obj_site.Cartn_y
+_ihm_sphere_obj_site.Cartn_z
+_ihm_sphere_obj_site.object_radius
+_ihm_sphere_obj_site.rmsf
+_ihm_sphere_obj_site.model_id
+1 1 1 4 A 0.0 0.0 0.0 3.0 . 1
+2 1 1 4 A 1.0 0.0 0.0 3.0 . 2
+3 1 1 4 A 2.0 0.0 0.0 3.0 . 3
+4 1 1 4 A 3.0 0.0 0.0 3.0 . 4
+#

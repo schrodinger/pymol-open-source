@@ -337,3 +337,37 @@ def test_gaussian_covariance_in_trajectory_with_selection(tmp_path: Path):
     # frames copy state 1, whose tensors must follow the selected atoms
     assert _gaussian_u('gauss', state=3) == {
         ('A', seq): (*map(float, diag[seq]), 0.0, 0.0, 0.0) for seq in (2, 3)}
+
+
+ENSEMBLES = test_utils.datafile('ihm_ensembles_mini.cif')
+
+
+def _titles(name: str) -> list[str]:
+    return [cmd.get_title(name, state)
+            for state in range(1, cmd.count_states(name) + 1)]
+
+
+@pytest.mark.parametrize('honor', [0, 1])
+def test_state_titles_name_first_ensemble_and_model(honor: int):
+    cmd.set('pdb_honor_model_number', honor)
+    cmd.load(ENSEMBLES, 'ens')
+    # _ihm_model_list lists model 2 first, so it is state 1 unless honored
+    first_two = ['Cluster 1: best scoring model', 'Cluster 2: second model']
+    expected = first_two if honor else first_two[::-1]
+    assert _titles('ens') == expected + ['outlier', 'Cluster 2']
+
+
+def test_state_titles_without_ensembles():
+    cmd.load(FIXTURE, 'ihm')
+    assert _titles('ihm') == ['Cluster 1 best', 'Cluster 2 best']
+
+
+def test_state_titles_unset_without_model_names():
+    text = Path(FIXTURE).read_text().replace("'Cluster 1 best'", '.')
+    cmd.load_raw(text.replace("'Cluster 2 best'", '?'), 'cif', 'ihm')
+    assert _titles('ihm') == ['', '']
+
+
+def test_state_titles_unset_for_non_ihm_models():
+    cmd.load(test_utils.datafile('1v5a-3models.cif'), 'nmr')
+    assert _titles('nmr') == ['', '', '']
