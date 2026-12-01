@@ -87,6 +87,7 @@ def get_command_keywords(self_cmd=cmd):
         'fnab'          : [ self_cmd.fnab              , 0 , 0 , ''  , parsing.STRICT ],
         'feedback'      : [ self_cmd.feedback          , 0,  0 , ''  , parsing.STRICT ],
         'fetch'         : [ self_cmd.fetch             , 0,  0 , ''  , parsing.STRICT ],
+        'fetch_ihm'     : [ self_cmd.fetch_ihm         , 0,  0 , ''  , parsing.STRICT ],
         'fit'           : [ self_cmd.fit               , 0 , 0 , ''  , parsing.STRICT ],
         'fix_chemistry' : [ self_cmd.fix_chemistry     , 0 , 0 , ''  , parsing.STRICT ],
         'flag'          : [ self_cmd.flag              , 0 , 0 , ''  , parsing.LEGACY ],

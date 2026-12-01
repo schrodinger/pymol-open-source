@@ -1,0 +1,133 @@
+data_IHM1
+#
+_entry.id IHM1
+#
+loop_
+_ihm_model_list.model_id
+_ihm_model_list.model_name
+_ihm_model_list.assembly_id
+_ihm_model_list.protocol_id
+_ihm_model_list.representation_id
+1 'Cluster 1 best' 1 1 1
+2 'Cluster 1 second' 1 1 1
+3 'Cluster 2 best' 1 1 1
+#
+loop_
+_ihm_model_group.id
+_ihm_model_group.name
+_ihm_model_group.details
+1 'Cluster 1' .
+2 'Cluster 2' .
+#
+loop_
+_ihm_model_group_link.group_id
+_ihm_model_group_link.model_id
+1 1
+1 2
+2 3
+#
+loop_
+_ihm_sphere_obj_site.id
+_ihm_sphere_obj_site.entity_id
+_ihm_sphere_obj_site.seq_id_begin
+_ihm_sphere_obj_site.seq_id_end
+_ihm_sphere_obj_site.asym_id
+_ihm_sphere_obj_site.Cartn_x
+_ihm_sphere_obj_site.Cartn_y
+_ihm_sphere_obj_site.Cartn_z
+_ihm_sphere_obj_site.object_radius
+_ihm_sphere_obj_site.rmsf
+_ihm_sphere_obj_site.model_id
+1 1 1 50 A 12.000 22.000 32.000 8.000 . 1
+2 1 51 100 A 14.000 24.000 32.000 8.000 . 1
+3 2 1 80 B 13.000 23.000 34.000 9.000 . 1
+4 1 1 50 A 12.500 22.000 32.000 8.000 . 2
+5 1 51 100 A 14.500 24.000 32.000 8.000 . 2
+6 2 1 80 B 13.500 23.000 34.000 9.000 . 2
+7 1 1 50 A 11.000 21.000 31.000 8.000 . 3
+8 1 51 100 A 15.000 25.000 33.000 8.000 . 3
+9 2 1 80 B 12.000 24.000 35.000 9.000 . 3
+#
+loop_
+_ihm_cross_link_restraint.id
+_ihm_cross_link_restraint.group_id
+_ihm_cross_link_restraint.entity_id_1
+_ihm_cross_link_restraint.asym_id_1
+_ihm_cross_link_restraint.seq_id_1
+_ihm_cross_link_restraint.comp_id_1
+_ihm_cross_link_restraint.entity_id_2
+_ihm_cross_link_restraint.asym_id_2
+_ihm_cross_link_restraint.seq_id_2
+_ihm_cross_link_restraint.comp_id_2
+_ihm_cross_link_restraint.restraint_type
+_ihm_cross_link_restraint.distance_threshold
+1 1 1 A 10 LYS 2 B 20 LYS 'upper bound' 30.0
+2 2 1 A 60 LYS 2 B 40 LYS 'upper bound' 30.0
+3 3 1 A 30 LYS 1 A 70 LYS 'upper bound' 30.0
+#
+loop_
+_ihm_entity_poly_segment.id
+_ihm_entity_poly_segment.entity_id
+_ihm_entity_poly_segment.seq_id_begin
+_ihm_entity_poly_segment.seq_id_end
+_ihm_entity_poly_segment.comp_id_begin
+_ihm_entity_poly_segment.comp_id_end
+1 1 1 50 MET LEU
+2 1 51 100 ALA GLY
+3 2 1 80 MET LYS
+#
+loop_
+_ihm_external_reference_info.reference_id
+_ihm_external_reference_info.reference_provider
+_ihm_external_reference_info.reference_type
+_ihm_external_reference_info.reference
+_ihm_external_reference_info.refers_to
+_ihm_external_reference_info.associated_url
+1 Zenodo DOI 10.5281/zenodo.1000001 Archive
+https://zenodo.org/record/1000001/files/densities.zip
+2 Zenodo DOI 10.5281/zenodo.1000002 File
+https://zenodo.org/record/1000002/files/cluster2_B.mrc
+#
+loop_
+_ihm_external_files.id
+_ihm_external_files.reference_id
+_ihm_external_files.file_path
+_ihm_external_files.content_type
+_ihm_external_files.file_size_bytes
+_ihm_external_files.details
+1 1 densities/cluster1/A_N.mrc 'Modeling or post-processing output' . .
+2 1 densities/cluster1/A_C.mrc 'Modeling or post-processing output' . .
+3 1 densities/cluster1/B.mrc 'Modeling or post-processing output' . .
+4 1 densities/cluster2/A.mrc 'Modeling or post-processing output' . .
+5 2 cluster2_B.mrc 'Modeling or post-processing output' 1280
+;Localization density for chain B
+_ihm_ensemble_info.ensemble_id is text here, not an item
+;
+#
+loop_
+_ihm_ensemble_info.ensemble_id
+_ihm_ensemble_info.ensemble_name
+_ihm_ensemble_info.post_process_id
+_ihm_ensemble_info.model_group_id
+_ihm_ensemble_info.ensemble_clustering_method
+_ihm_ensemble_info.ensemble_clustering_feature
+_ihm_ensemble_info.num_ensemble_models
+_ihm_ensemble_info.num_ensemble_models_deposited
+_ihm_ensemble_info.ensemble_precision_value
+_ihm_ensemble_info.ensemble_file_id
+1 'Cluster 1' 1 1 . dRMSD 100 2 10.0 .
+2 'Cluster 2' 1 2 . dRMSD 50 1 12.0 .
+#
+loop_
+_ihm_localization_density_files.id
+_ihm_localization_density_files.file_id
+_ihm_localization_density_files.ensemble_id
+_ihm_localization_density_files.entity_id
+_ihm_localization_density_files.asym_id
+_ihm_localization_density_files.entity_poly_segment_id
+1 1 1 1 A 1
+2 2 1 1 A 2
+3 3 1 2 B 3
+4 4 2 1 A 1
+5 5 2 2 B 3
+#

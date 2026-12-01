@@ -6393,6 +6393,73 @@ ok_except1:
   return APIAutoNone(nullptr);
 }
 
+/**
+ * Experimental - SUBJECT TO CHANGE
+ *
+ * Python: cif_get_categories(contents: bytes, categories: list[str])
+ *     -> dict[str, dict[str, list[str]]]
+ *
+ * Read categories from CIF or BinaryCIF contents (BinaryCIF if they start
+ * with a msgpack map) without loading an object. Returns the categories that
+ * the first data block has, as lower case item name -> column of strings,
+ * with "" for '.' and '?'.
+ */
+static PyObject* CmdCifGetCategories(PyObject* self, PyObject* args)
+{
+  const char* contents = nullptr;
+  Py_ssize_t length = 0;
+  PyObject* py_categories = nullptr;
+  std::vector<std::string> categories;
+  if (!PyArg_ParseTuple(args, "y#O", &contents, &length, &py_categories)) {
+    return nullptr;
+  }
+  if (!PConvFromPyObject(nullptr, py_categories, categories)) {
+    PyErr_SetString(PyExc_TypeError, "categories must be a list of str");
+    return nullptr;
+  }
+
+  auto const first = length ? static_cast<unsigned char>(contents[0]) : 0;
+  bool const binary = (first & 0xF0) == 0x80 || first == 0xDE || first == 0xDF;
+  cif_file_with_error_capture cif;
+  bool ok = false;
+  try {
+    ok = binary ? cif.parse_bcif(contents, static_cast<size_t>(length))
+                : cif.parse_string(std::string(contents, length).c_str());
+  } catch (std::exception const& e) {
+    cif.m_error_msg = e.what();
+  }
+  if (!ok || cif.datablocks().empty()) {
+    PyErr_Format(P_CmdException, "invalid %s: %s", binary ? "BinaryCIF" : "CIF",
+        cif.m_error_msg.empty() ? "no data block" : cif.m_error_msg.c_str());
+    return nullptr;
+  }
+
+  auto const& block = cif.datablocks().begin()->second;
+  unique_PyObject_ptr result(PyDict_New());
+  for (auto& category : categories) {
+    std::transform(
+        category.begin(), category.end(), category.begin(), ::tolower);
+    auto const items = block.get_category(category);
+    if (items.empty()) {
+      continue;
+    }
+    unique_PyObject_ptr columns(PyDict_New());
+    for (auto const& [name, arr] : items) {
+      unique_PyObject_ptr column(PyList_New(arr->size()));
+      for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+        const char* value = arr->as_s(i);
+        PyList_SET_ITEM(column.get(), i,
+            PyUnicode_DecodeUTF8(value, strlen(value), "replace"));
+      }
+      PyDict_SetItemString(
+          columns.get(), std::string(name).c_str(), column.get());
+    }
+    PyDict_SetItemString(result.get(), category.c_str(), columns.get());
+  }
+  return result.release();
+}
+
+
 static PyObject* CmdM2ioFirstBlockProperties(PyObject* self, PyObject* args)
 {
   const char* contents = nullptr;
@@ -6464,6 +6531,7 @@ static PyMethodDef Cmd_methods[] = {
   {"cealign", CmdCEAlign, METH_VARARGS},
   {"center", CmdCenter, METH_VARARGS},
   {"cif_get_array", CmdCifGetArray, METH_VARARGS},
+  {"cif_get_categories", CmdCifGetCategories, METH_VARARGS},
   {"clip", CmdClip, METH_VARARGS},
   {"cls", CmdCls, METH_VARARGS},
   {"color", CmdColor, METH_VARARGS},
