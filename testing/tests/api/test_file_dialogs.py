@@ -1,6 +1,8 @@
 """
 Tests for the Qt file dialogs (modules/pmg_qt/file_dialogs.py).
 """
+import io
+import json
 from unittest import mock
 
 import pytest
@@ -62,3 +64,39 @@ def test_movie_export_video_is_modal(ray, mode, tmp_path):
     kwargs = parent.cmd.movie.produce.call_args.kwargs
     assert kwargs['mode'] == mode
     assert kwargs['modal'] == 1
+
+
+@pytest.mark.parametrize('code, expected', [
+    ('1oby', 'pdb_00001oby'),
+    ('PDB_00001OBY', 'pdb_00001oby'),
+    ('00001oby', 'pdb_00001oby'),
+    ('pdb_1000axyz', 'pdb_1000axyz'),
+    ('1obyA', ''),
+    ('pdb_00001oby_A', ''),
+    ('1ob', ''),
+    ('', ''),
+])
+def test_parse_pdb_code(code, expected):
+    # PYMOL-5267: the fetch dialog accepts extended PDB IDs
+    assert file_dialogs._parse_pdb_code(code) == expected
+
+
+def test_pdbe_lookups_extended_id():
+    # PYMOL-5267: PDBe keys its response by the legacy ID (1oby) even when
+    # queried with pdb_00001oby
+    responses = {
+        'summary': {'1oby': [{'assemblies': [{'assembly_id': '1'}]}]},
+        'polymer_coverage': {'1oby': {'molecules': [
+            {'chains': [{'chain_id': 'A'}, {'chain_id': 'B'}]}]}},
+    }
+    urls = []
+
+    def fake_urlopen(url):
+        urls.append(url)
+        return io.StringIO(json.dumps(responses[url.split('/')[-2]]))
+
+    with mock.patch.object(file_dialogs.urllib, 'urlopen', fake_urlopen):
+        assert file_dialogs._get_assemblies('pdb_00001oby') == ['1']
+        assert file_dialogs._get_chains('pdb_00001oby') == ['A', 'B']
+
+    assert [u.rsplit('/', 1)[1] for u in urls] == ['pdb_00001oby'] * 2

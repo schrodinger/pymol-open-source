@@ -66,16 +66,16 @@
      <item>
       <widget class="QLineEdit" name="input_code">
        <property name="toolTip">
-        <string notr="true">4 letter PDB code</string>
+        <string notr="true">PDB ID (1abc or pdb_00001abc)</string>
        </property>
        <property name="text">
         <string notr="true"/>
        </property>
        <property name="maxLength">
-        <number>4</number>
+        <number>12</number>
        </property>
        <property name="placeholderText">
-        <string notr="true">4 letter PDB code</string>
+        <string notr="true">PDB ID (1abc or pdb_00001abc)</string>
        </property>
       </widget>
      </item>

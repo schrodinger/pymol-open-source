@@ -90,9 +90,9 @@ class TestImporting(testing.PyMOLTestCase):
             return
 
         # PyMOL 1.8.6 adds full URLs, remove them
-        pdbpaths = pymol.importing.hostPaths['pdb']
-        if isinstance(pdbpaths, list):
-            pdbpaths[:] = [p for p in pdbpaths if '://' not in p]
+        hostPaths = pymol.importing.hostPaths
+        self.addCleanup(hostPaths.__setitem__, 'pdb', hostPaths['pdb'])
+        hostPaths['pdb'] = [p for p in hostPaths['pdb'] if '://' not in p]
 
         with testing.mkdtemp() as fetch_path:
             names = []
