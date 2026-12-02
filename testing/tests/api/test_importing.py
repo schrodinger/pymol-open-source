@@ -34,6 +34,15 @@ def test_bcif_array():
     arr = cif_get_array(obj_name, "_pdbx_struct_assembly.oligomeric_count", "i")
     assert arr == [2]
 
+@test_utils.requires_version("3.2")
+def test_bcif_masked_values_are_missing():
+    # Last row's Cartn_x (9.0) and pdbx_formal_charge (7) are masked
+    cmd.load(test_utils.datafile("bcif-masked.bcif"), "m")
+    atoms = []
+    cmd.iterate_state(1, "m", "atoms.append((x, formal_charge))",
+                      space={"atoms": atoms})
+    assert atoms == [(1.0, 0), (2.0, 0), (0.0, 0)]
+
 @testing.requires('network')
 def testFetchAF_basic():
     """Test basic successful fetch of a CIF file from network."""

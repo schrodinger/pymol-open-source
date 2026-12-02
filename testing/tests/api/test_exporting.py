@@ -73,6 +73,22 @@ def test_bcif_export_multi_object():
             os.unlink(bcif_file)
 
 
+@test_utils.requires_version("3.2")
+def test_bcif_export_roundtrip_properties(tmp_path):
+    cmd.load(test_utils.datafile("1pup.cif"), "orig")
+    cmd.alter("orig", "properties['entity_id'] = '7'")
+    bcif_file = str(tmp_path / "rt.bcif")
+    cmd.save(bcif_file, "orig")
+    cmd.load(bcif_file, "copy")
+
+    expr = "(resi, alt, segi, chain, properties['entity_id'])"
+    atoms = {"orig": [], "copy": []}
+    for name, out in atoms.items():
+        cmd.iterate(name, f"out.append({expr})", space={"out": out})
+    assert atoms["copy"] == atoms["orig"]
+    assert cmd.get_symmetry("copy") == cmd.get_symmetry("orig")
+
+
 def _srgb_to_linear(c):
     """Reference implementation of the glTF sRGB to linear transfer."""
     if c <= 0.0:
