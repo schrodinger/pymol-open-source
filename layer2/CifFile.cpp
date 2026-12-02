@@ -783,7 +783,23 @@ bool cif_file::parse_bcif(const char* bytes, std::size_t size)
         auto dataRaw = columnMap["data"].as<std::map<std::string, msgpack::object>>();
         auto dataData = dataRaw["data"].as<std::vector<unsigned char>>();
         auto dataEncoding = dataRaw["encoding"].as<std::vector<std::map<std::string, msgpack::object>>>();
-        columns[columnName] = parse_bcif_decode(dataData, dataEncoding);
+        auto values = parse_bcif_decode(dataData, dataEncoding);
+        auto maskIt = columnMap.find("mask");
+        if (maskIt != columnMap.end() &&
+            maskIt->second.type == msgpack::type::MAP) {
+          auto maskMap =
+              maskIt->second.as<std::map<std::string, msgpack::object>>();
+          auto maskData = maskMap["data"].as<std::vector<unsigned char>>();
+          auto maskEncoding = maskMap["encoding"]
+              .as<std::vector<std::map<std::string, msgpack::object>>>();
+          auto mask = parse_bcif_decode(maskData, maskEncoding);
+          for (std::size_t i = 0; i < mask.size() && i < values.size(); ++i) {
+            if (cif_detail::var_to_typed<int>(mask[i], 0) != 0) {
+              values[i] = std::string();
+            }
+          }
+        }
+        columns[columnName] = std::move(values);
       }
     }
   }

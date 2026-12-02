@@ -237,13 +237,17 @@ public:
   /// Number of elements in this array (= number of rows in loop)
   unsigned size() const;
 
-  /// True if value in ['.', '?']
+  /// True if value in ['.', '?'] (BinaryCIF: masked or empty string)
   bool is_missing(unsigned pos = 0) const {
     if (auto arr = std::get_if<cif_detail::cif_str_array>(&m_array)) {
       return !arr->get_value_raw(pos);
-    } else {
-      return false;
+    } else if (auto arr = std::get_if<cif_detail::bcif_array>(&m_array)) {
+      if (pos >= arr->m_arr.size())
+        return true;
+      auto str = std::get_if<std::string>(&arr->m_arr[pos]);
+      return str && str->empty();
     }
+    return true;
   }
 
   /// True if all values in ['.', '?']
