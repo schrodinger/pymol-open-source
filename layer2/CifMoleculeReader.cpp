@@ -55,6 +55,7 @@
 #include "pymol/zstring_view.h"
 #include "Feedback.h"
 
+#include "MapFFT.h"
 #include "pocketfft_hdronly.h"
 
 #include "Property.h"
@@ -2803,14 +2804,6 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   return I;
 }
 
-/**
- * @brief Structure to hold reciprocal space parameters
- */
-struct ReciprocalSpaceParams {
-  glm::vec3 abc{};
-  glm::vec3 angles{};
-  float volume{};
-};
 
 /**
  * @brief Calculate the reciprocal space parameters for a given crystal
@@ -2879,15 +2872,6 @@ float CalculateReciprocalSpaceDistanceSquared(
           2 * k * l * b_star * c_star * cos_alpha_star);
 }
 
-/**
- * @brief Structure to hold reflection information
- */
-struct ReflectionInfo {
-  glm::ivec3 hkl{};
-  float fwt{};
-  float phwt{};
-  float fom{};
-};
 
 /**
  * @brief Class to handle the reflection data from a CIF data block
@@ -3016,7 +3000,7 @@ static void PrintReciprocalGridStatistics(
  * @param map The map to analyze
  */
 static void PrintRawMapStatistics(
-    const ReflnBlock& refln_block, const CFieldTyped<float>& map)
+    const std::vector<ReflectionInfo>& reflections, const CFieldTyped<float>& map)
 {
   double sum_scaled_rho = 0.0;
   double sum_sq_scaled_rho = 0.0;
@@ -3058,11 +3042,10 @@ static void PrintRawMapStatistics(
 
   float max_fwt = 0.0;
   glm::ivec3 hkl_strong{};
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (refl_info && refl_info->fwt > max_fwt) {
-      max_fwt = refl_info->fwt;
-      hkl_strong = refl_info->hkl;
+  for (const auto& refl : reflections) {
+    if (refl.fwt > max_fwt) {
+      max_fwt = refl.fwt;
+      hkl_strong = refl.hkl;
     }
   }
   std::cout << "Strongest reflection: F(" << hkl_strong.x << "," << hkl_strong.y
@@ -3408,44 +3391,6 @@ ObjectMapState ObjectMapStateFromField(PyMOLGlobals* G,
 }
 
 /**
- * @brief Find the optimal grid size for the FFT
- * @param refln_block The reflection block containing reflection data
- * @param reciprocal_space_params The parameters for reciprocal space
- * @return The optimal grid size as a glm::ivec3
- */
-glm::ivec3 FindOptimalGridSize(const ReflnBlock& refln_block,
-    const ReciprocalSpaceParams& reciprocal_space_params)
-{
-  std::array<int, 3> dimensions{};
-  float inv_dist_sq{};
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (!refl_info) {
-      continue;
-    }
-
-    auto cand_inv_dist_sq = CalculateReciprocalSpaceDistanceSquared(
-        reciprocal_space_params, refl_info->hkl);
-    inv_dist_sq = std::max(inv_dist_sq, cand_inv_dist_sq);
-  }
-  double inv_dist = std::sqrt(inv_dist_sq);
-  // Nyquist
-  double nyquist_sampling_rate = 2.0; // Perhaps make into a setting?
-  glm::dvec3 cell_size{};
-  for (int i = 0; i < 3; ++i) {
-    cell_size[i] = std::max(cell_size[i],
-        nyquist_sampling_rate * inv_dist / reciprocal_space_params.abc[i]);
-  }
-
-  glm::ivec3 grid_size{};
-  for (int i = 0; i < 3; ++i) {
-    auto round_up = static_cast<int>(std::ceil(cell_size[i]));
-    grid_size[i] = pocketfft::detail::util::good_size_real(round_up);
-  }
-  return grid_size;
-}
-
-/**
  * @brief Calculate the phase shift for a given HKL and symmetry operation
  * @param hkl_in The input HKL indices
  * @param sym_op_T_3x1 The symmetry operation translation vector
@@ -3521,14 +3466,6 @@ static CFieldTyped<float> NormalizeComplexMapToFloat(PyMOLGlobals* G,
   }
   return map;
 }
-
-/**
- * @brief Structure to hold symmetry matrices in GLM format
- */
-struct SymMatsGLM {
-  glm::mat3 rot;
-  glm::vec3 trans;
-};
 
 /**
  * @brief Calculate the symmetry matrices in GLM format.
@@ -3717,19 +3654,42 @@ static void PerformFastFourierTransformInPlace(
       flat_grid, flat_grid, norm);
 }
 
+
 /**
- * @brief Fourier transform structure factors to a map.
- * @param symmetry The symmetry object.
- * @param refln_block The reflection block containing reflection data.
- * @param reciprocal_space_params The parameters for reciprocal space.
- * @return A CFieldTyped<float> object representing the Fourier transformed map.
+ * @brief Find optimal grid size from a vector of reflections
  */
-CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
-    const CSymmetry& symmetry,
-    const ReflnBlock& refln_block,
+static glm::ivec3 FindOptimalGridSize(
+    const std::vector<ReflectionInfo>& reflections,
     const ReciprocalSpaceParams& reciprocal_space_params)
 {
-  auto shape = FindOptimalGridSize(refln_block, reciprocal_space_params);
+  float inv_dist_sq{};
+  for (const auto& refl : reflections) {
+    auto cand_inv_dist_sq = CalculateReciprocalSpaceDistanceSquared(
+        reciprocal_space_params, refl.hkl);
+    inv_dist_sq = std::max(inv_dist_sq, cand_inv_dist_sq);
+  }
+  double inv_dist = std::sqrt(inv_dist_sq);
+  double nyquist_sampling_rate = 2.0;
+  glm::dvec3 cell_size{};
+  for (int i = 0; i < 3; ++i) {
+    cell_size[i] =
+        nyquist_sampling_rate * inv_dist / reciprocal_space_params.abc[i];
+  }
+
+  glm::ivec3 grid_size{};
+  for (int i = 0; i < 3; ++i) {
+    auto round_up = static_cast<int>(std::ceil(cell_size[i]));
+    grid_size[i] = pocketfft::detail::util::good_size_real(round_up);
+  }
+  return grid_size;
+}
+
+CFieldTyped<float> FourierTransformReflectionsToMap(PyMOLGlobals* G,
+    const CSymmetry& symmetry,
+    const std::vector<ReflectionInfo>& reflections,
+    const ReciprocalSpaceParams& reciprocal_space_params)
+{
+  auto shape = FindOptimalGridSize(reflections, reciprocal_space_params);
   CFieldTyped<std::complex<float>> recip_grid(glm::value_ptr(shape), 3);
 
   auto recip_1D_total_elements = shape[0] * shape[1] * shape[2];
@@ -3739,30 +3699,19 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
 
   auto sym_matrices = CalculateSymMatricesGLM(symmetry);
 
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (!refl_info) {
-      continue;
-    }
-
-    auto hkl_orig = refl_info->hkl;
-    auto f_amp_raw = refl_info->fwt;
-    auto ph_deg_orig = refl_info->phwt;
-    auto fom_val = refl_info->fom;
-
-    auto f_amp_weighted = f_amp_raw * fom_val;
+  for (const auto& refl : reflections) {
+    auto f_amp_weighted = refl.fwt * refl.fom;
     if (f_amp_weighted == 0.0f &&
-        !(hkl_orig.x == 0 && hkl_orig.y == 0 &&
-            hkl_orig.z == 0)) { // Skip zero amplitude reflections unless F000
+        !(refl.hkl.x == 0 && refl.hkl.y == 0 && refl.hkl.z == 0)) {
       continue;
     }
 
-    auto phase_rad_orig = glm::radians(ph_deg_orig);
+    auto phase_rad = glm::radians(refl.phwt);
 
-    ApplySymMatricesToReflections(
-        sym_matrices, hkl_orig, shape, f_amp_weighted, phase_rad_orig,
-        recip_1D_total_elements, flat_recip_data, is_grid_point_set);
-  } // End loop over reflections from CIF
+    ApplySymMatricesToReflections(sym_matrices, refl.hkl, shape,
+        f_amp_weighted, phase_rad, recip_1D_total_elements, flat_recip_data,
+        is_grid_point_set);
+  }
 
   for (std::size_t h_idx = 0; h_idx < shape[0]; ++h_idx) {
     for (std::size_t k_idx = 0; k_idx < shape[1]; ++k_idx) {
@@ -3770,8 +3719,9 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
         auto flat_idx_hkl =
             HKLToFlatIndex(glm::ivec3(h_idx, k_idx, l_idx), shape);
         if (is_grid_point_set[flat_idx_hkl]) {
-          AddFriedelMate(glm::ivec3(h_idx, k_idx, l_idx), recip_1D_total_elements,
-              shape, flat_recip_data, is_grid_point_set);
+          AddFriedelMate(glm::ivec3(h_idx, k_idx, l_idx),
+              recip_1D_total_elements, shape, flat_recip_data,
+              is_grid_point_set);
         }
       }
     }
@@ -3781,7 +3731,7 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
   auto map = NormalizeComplexMapToFloat(G, reciprocal_space_params, recip_grid);
 #ifdef TRACE
   PrintReciprocalGridStatistics(recip_grid);
-  PrintRawMapStatistics(refln_block, map);
+  PrintRawMapStatistics(reflections, map);
 #endif // TRACE
   return map;
 }
@@ -3802,14 +3752,23 @@ pymol::Result<ObjectMap*> ObjectMapReadCifStr(
   I->TTTFlag = false;
 
   ReflnBlock refln_block(datablock);
+  std::vector<ReflectionInfo> reflections;
+  reflections.reserve(refln_block.size());
+  for (std::size_t i = 0; i < refln_block.size(); ++i) {
+    auto refl_info = refln_block.getReflectionInfo(i);
+    if (refl_info) {
+      reflections.push_back(refl_info.result());
+    }
+  }
+
   std::unique_ptr<CSymmetry> sym(read_symmetry(G, &datablock));
   if (!sym) {
     return pymol::make_error("CIF reflection data missing symmetry/cell parameters");
   }
 
   auto reciprocal_space_params = CalculateReciprocalSpaceParam(sym->Crystal);
-  auto map = FourierTransformStructureFactorsToMap(
-      G, *sym, refln_block, reciprocal_space_params);
+  auto map = FourierTransformReflectionsToMap(
+      G, *sym, reflections, reciprocal_space_params);
 
   I->State.push_back(ObjectMapStateFromField(G, map, std::move(sym)));
   ObjectMapUpdateExtents(I.get());

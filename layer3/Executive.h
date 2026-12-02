@@ -132,6 +132,7 @@ enum cLoadType_t : int {
   cLoadTypeMRCStr = 77,
   cLoadTypeBCIF = 78,
   cLoadTypeBCIFStr = 79,
+  cLoadTypeMTZ = 80,
 };
 
 /* NOTE: if you add new content/object type above, then be sure to add
@@ -163,11 +164,6 @@ public:
   pymol::CObject* getObject();
   SpecRec* getSpecRec() { return rec; }
 };
-
-const char* ExecutiveMapGenerate(PyMOLGlobals* G, const char* name,
-    const char* reflection_file, const char* tempFile, char* amplitudes,
-    const char* phases, const char* weights, double reso_low, double reso_high,
-    const char* space_group, double cell[6], int quiet, int zoom);
 
 int ExecutiveReference(
     PyMOLGlobals* G, int action, const char* sele, int state, int quiet);
@@ -1009,5 +1005,18 @@ pymol::Result<> ExecutiveUpdateObjectDeps(
  */
 pymol::Result<std::unordered_set<const pymol::CObject*>> ExecutiveGetObjectDeps(
     PyMOLGlobals* G, const pymol::CObject& obj, unsigned int depth = 0);
+
+/**
+ * @brief Load an MTZ reflection file and create a map object
+ * @param filename Path to the MTZ file
+ * @param object_name Name for the created map object
+ * @param amplitudes Amplitude column name (empty for auto-detect)
+ * @param phases Phase column name (empty for auto-detect)
+ * @param weights Weight/FOM column name (empty for none)
+ * @param quiet Suppress output
+ */
+pymol::Result<> ExecutiveLoadMTZ(PyMOLGlobals* G, const char* filename,
+    const char* object_name, const char* amplitudes, const char* phases,
+    const char* weights, int quiet);
 
 #endif

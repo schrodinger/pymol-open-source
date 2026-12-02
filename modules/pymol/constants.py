@@ -61,6 +61,7 @@ class _loadable:
     mrcstr = 77
     bcif = 78
     bcifstr = 79
+    mtz = 80
 
 class loadable(_loadable):
     @classmethod

@@ -91,6 +91,63 @@ def testFetchAF_multipleCodes():
         assert (os.path.exists(os.path.join(fetch_path, f'{code2}_af.cif')) or
                 os.path.exists(os.path.join(fetch_path, f'{code2}_af.pdb')))
         
+def test_load_mtz_generic():
+    cmd.load(test_utils.datafile('4rwb.mtz'))
+
+    names = cmd.get_names()
+    assert '4rwb.FP_PHIC' in names
+    assert '4rwb.FC_PHIC' in names
+
+    mmms = cmd.get_volume_histogram('4rwb.FP_PHIC', 0)
+    assert mmms == pytest.approx([-2.4563, 5.0000, 0.0, 1.0], abs=1e-3)
+
+
+def test_load_mtz_explicit_columns():
+    cmd.load_mtz(test_utils.datafile('4rwb.mtz'), 'foo',
+            'cryst_1/data_1/FP',
+            'cryst_1/data_1/PHIC')
+
+    assert cmd.get_names() == ['foo']
+
+    extent = cmd.get_extent('foo')
+    assert extent[0] == pytest.approx([0.0, 0.0, 0.0], abs=1e-3)
+    assert extent[1] == pytest.approx([37.350, 40.314, 26.867], abs=1e-3)
+
+    # min, max, mean, stdev
+    mmms = cmd.get_volume_histogram('foo', 0)
+    assert mmms == pytest.approx([-2.4563, 5.0000, 0.0, 1.0], abs=1e-3)
+
+
+def test_load_mtz_explicit_columns_with_weights():
+    cmd.load_mtz(test_utils.datafile('4rwb.mtz'), 'weighted',
+            'cryst_1/data_1/FP',
+            'cryst_1/data_1/PHIC',
+            'cryst_1/data_1/FOM')
+
+    assert cmd.get_names() == ['weighted']
+
+    mmms = cmd.get_volume_histogram('weighted', 0)
+    assert mmms == pytest.approx([-2.5632, 5.0000, 0.0, 1.0], abs=1e-3)
+
+
+def test_load_mtz_auto_detect():
+    cmd.load_mtz(test_utils.datafile('4rwb.mtz'), 'bar')
+
+    names = cmd.get_names()
+    assert 'bar.FP_PHIC' in names
+    assert 'bar.FC_PHIC' in names
+
+    extent = cmd.get_extent('bar.FP_PHIC')
+    assert extent[0] == pytest.approx([0.0, 0.0, 0.0], abs=1e-3)
+    assert extent[1] == pytest.approx([37.350, 40.314, 26.867], abs=1e-3)
+
+    mmms = cmd.get_volume_histogram('bar.FP_PHIC', 0)
+    assert mmms == pytest.approx([-2.4563, 5.0000, 0.0, 1.0], abs=1e-3)
+
+    mmms_fc = cmd.get_volume_histogram('bar.FC_PHIC', 0)
+    assert mmms_fc == pytest.approx([-1.7666, 5.0000, 0.0, 1.0], abs=1e-3)
+
+
 @testing.requires('network')
 def testFetchAF_colors():
     cmd.reinitialize()

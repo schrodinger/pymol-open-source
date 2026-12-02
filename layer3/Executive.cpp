@@ -3802,6 +3802,13 @@ pymol::Result<ExecutiveLoadArgs> ExecutiveLoadPrepareArgs(PyMOLGlobals* G,
 
     break;
 
+  // MTZ: file I/O is handled by ObjectMapReadMTZ
+  case cLoadTypeMTZ:
+    if (fname.empty()) {
+      return pymol::make_error("MTZ loading requires a filename");
+    }
+    break;
+
   // molfile_plugin based formats
   case cLoadTypeCUBEMap:
     args.plugin = "cube";
@@ -4042,6 +4049,8 @@ pymol::Result<> ExecutiveLoad(PyMOLGlobals* G, ExecutiveLoadArgs const& args)
     obj = ObjectMapLoadCCP4(G, (ObjectMap*) origObj, content, state, true, size,
         quiet, content_format);
     break;
+  case cLoadTypeMTZ:
+    return ExecutiveLoadMTZ(G, fname, object_name, "", "", "", quiet);
   case cLoadTypeCGO:
     obj = ObjectCGOFromFloatArray(
         G, (ObjectCGO*) origObj, (float*) content, size, state, quiet);
@@ -4204,6 +4213,7 @@ pymol::CObject* ExecutiveGetExistingCompatible(
     case cLoadTypeGRDMap:
     case cLoadTypeDXMap:
     case cLoadTypeDXStr:
+    case cLoadTypeMTZ:
       new_type = cObjectMap;
       break;
     case cLoadTypeCallback:
@@ -4444,6 +4454,34 @@ static pymol::Result<pymol::CObject*> ExecutiveProcessCif(PyMOLGlobals* G,
   } // end for
 
   return obj;
+}
+
+pymol::Result<> ExecutiveLoadMTZ(PyMOLGlobals* G, const char* filename,
+    const char* object_name, const char* amplitudes, const char* phases,
+    const char* weights, int quiet)
+{
+  auto result =
+      ObjectMapReadMTZ(G, filename, amplitudes, phases, weights, quiet);
+  p_return_if_error(result);
+
+  for (auto& named_map : result.result()) {
+    // Build object name: "prefix.2fofc", "prefix.fofc", or just "prefix"
+    std::string name = object_name;
+    if (!named_map.suffix.empty()) {
+      name += ".";
+      name += named_map.suffix;
+    }
+
+    ObjectSetName(named_map.map, name.c_str());
+    ExecutiveDelete(G, name.c_str());
+    ExecutiveManageObject(G, named_map.map, -1, quiet);
+
+    PRINTFB(G, FB_Executive, FB_Actions)
+    " Executive: object \"%s\" created from \"%s\".\n", name.c_str(),
+        filename ENDFB(G);
+  }
+
+  return {};
 }
 
 pymol::Result<> ExecutiveAssignSS(PyMOLGlobals* G, const char* target,
@@ -6889,40 +6927,6 @@ pymol::Result<> ExecutiveMapSet(PyMOLGlobals* G, const char* name,
   TrackerDelList(I_Tracker, list_id);
 
   return {};
-}
-
-const char* ExecutiveMapGenerate(PyMOLGlobals* G, const char* name,
-    const char* reflection_file, const char* tempFile, char* amplitudes,
-    const char* phases, const char* weights, double reso_low, double reso_high,
-    const char* space_group, double cell[6], int quiet, int zoom)
-{
-  /* FIXME: this should be returned in memory!! */
-  /* In the meantime, use mkstemp and load in Python */
-  int ok;
-
-  ok = 0;
-
-  if (weights && (!strncmp(weights, "None", 4)))
-    weights = nullptr;
-
-    /* printf("Passing to primex driver: space_group=%s, cell=[%f %f %f %f %f
-     * %f], reso_high=%f, rseo_low=%f, refl_file=%s, ampl=%s, phases=%s,
-     * weights=%s, map_file=%s", space_group, cell[0], cell[1], cell[2],
-     * cell[3], cell[4], cell[5], reso_high, reso_low, reflection_file,
-     * amplitudes, phases, weights, tempFile); */
-
-#ifndef NO_MMLIBS
-  ok = !(primex_pymol_driver2(space_group, cell, reso_high, reso_low,
-      reflection_file, amplitudes, phases, weights, tempFile));
-#else
-  PRINTFB(G, FB_Executive, FB_Errors)
-  " Error: MTZ map loading not supported in this PyMOL build.\n" ENDFB(G);
-#endif
-
-  if (!ok)
-    return nullptr;
-  else
-    return (const char*) tempFile;
 }
 
 pymol::Result<> ExecutiveMapNew(PyMOLGlobals* G, const char* name, int type,

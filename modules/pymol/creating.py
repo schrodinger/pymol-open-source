@@ -179,11 +179,9 @@ SEE ALSO
 
 DESCRIPTION
 
-    "map_generate" generates a map object from a PDB object or selection and
-    reflection data.
+    "map_generate" generates a map object from reflection data using the
+    native FFT pipeline.
 
-    Experimental use with caution.
-    
 USAGE
 
     map_generate name, reflection_file, amplitudes, phases, weights [,
@@ -191,100 +189,43 @@ USAGE
 
 ARGUMENTS
 
-    name = string: name of the map object to create or modify
-	
-    reflection_file = string: name of reflection file on disk; if None, then
-                      PyMOL attempts to download the CIF file from the PDB.
-                      Default = None; attempt to download from PDB.
+    name = string: name of the map object to create
 
-    amplitudes = string: fully qualified apmlitudes column name.  Properly 
-                 qualified names are: project/crysta/column.  For example,
-                 KINASE/cryastl1/FWT.
+    reflection_file = string: path to MTZ reflection file
 
-    phases = string:  fully qualified phases column name.  Properly 
-             qualified names are: project/crystal/column.  For example,
-             KINASE/crystal1/DELPHWT.
+    amplitudes = string: amplitude column name (e.g. FWT or cryst_1/data_1/FP)
 
-    weights = string: fully qualified phases column name.  Properly 
-              qualified names are: project/crystal/column.  For example,
-              KINASE/crystal1/FOM.
+    phases = string: phase column name (e.g. PHWT or cryst_1/data_1/PHIC)
 
-    reso_low = float : minimum resolution; if set to equal max_reso, then
-               reso_low and reso_high will be read from the reflection file.
+    weights = string: weight/FOM column name, optional {default: None}
 
-    reso_high = float : maximum resolution; if set to equal min_reso then
-               reso_low and reso_high will be read from the reflection file.
-    
+    reso_low = float: low resolution limit (not yet implemented)
+
+    reso_high = float: high resolution limit (not yet implemented)
+
 NOTES
 
-    This function can be used to synthesize x-ray maps from the reflection data.
-    Supported reflection file formats are "mtz".  Other formats coming soon.
+    This function synthesizes electron density maps from reflection data
+    via Fourier transform. Supported format: MTZ.
 
-    New in PyMOL v1.4 for Mac and Linux.
-    
     '''
-        quiet = int(quiet)
-        r = DEFAULT_ERROR
-        try:
-            _self.lock(_self)
-            if not os.path.isfile(reflection_file):
-                print(" MapGenerate-Error: Could not find file '%s'.\n Please check the filename and try again." % reflection_file)
-                raise pymol.CmdException
+        if not amplitudes or not phases:
+            raise pymol.CmdException('amplitudes and phases are required')
 
-            # TODO: work for CIF, MTZ, and CNS
-            from . import headering
-            mtzFile = headering.MTZHeader(reflection_file)
+        if reso_low != reso_high:
+            if not int(quiet):
+                print(' map_generate: resolution filtering not yet'
+                      ' implemented, using all reflections')
 
-            # FORMAT: crystal/dataset/column
-            _, datasetName, ampColName = ('//' + amplitudes).rsplit('/', 2)
+        if weights and weights == "None":
+            weights = ''
 
-            # if datasetName is empty, take any dataset that has ampColName
-            for dataset in list(mtzFile.datasets.values()):
-                if (not datasetName or dataset["name"] == datasetName) and \
-                        ampColName in dataset["cols"]:
-                    break
-            else:
-                raise pymol.CmdException("no dataset found")
+        _self.load_mtz(reflection_file, name,
+                amplitudes, phases, weights,
+                quiet=quiet)
 
-            cellX, cellY, cellZ = dataset['x'], dataset['y'], dataset['z']
-            cellAlpha, cellBeta, cellGamma = dataset['alpha'], dataset['beta'], dataset['gamma']
-            if reso_low==reso_high:
-                reso_low, reso_high = mtzFile.reso_min, mtzFile.reso_max
-            space_group = mtzFile.space_group
-
-            phases = phases.rsplit('/', 1)[-1]
-            if not phases:
-                raise pymol.CmdException("phase name missing")
-
-            if weights and weights!="None":
-                weights = weights.rsplit('/', 1)[-1]
-                if not weights:
-                    raise pymol.CmdException("Improperly formatted weights name")
-
-            tempFile = tempfile.NamedTemporaryFile(delete=False)
-            tempFileName = tempFile.name
-            tempFile.close()
-
-            r = _cmd.map_generate(_self._COb,str(name),str(reflection_file),str(tempFileName),
-                              str(ampColName),str(phases),
-                              str(weights),float(reso_low),float(reso_high),str(space_group),
-                              float(cellX), float(cellY), float(cellZ),
-                              float(cellAlpha), float(cellBeta), float(cellGamma),
-                              int(quiet),int(zoom))
-            if r is not None:
-                if not quiet:
-                    print("Loading map '%s'" % (name))
-                r = _self.load(r, name, format="ccp4", finish=1)
-            else:
-                print(' Error: Map generation failed')
-
-            os.remove(tempFileName)
-
-        except ImportError:
-            print(" MapGenerate-Error: Cannot import headering module.  Cannot read MTZ file or make map.")
-        finally:
-            _self.unlock(r,_self)
-        if _self._raising(r,_self): raise pymol.CmdException
+        if name not in _self.get_names():
+            raise pymol.CmdException('map_generate failed')
 
         return name
 
