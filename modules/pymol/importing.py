@@ -1802,7 +1802,7 @@ DESCRIPTION
 
         return r
 
-    def load_mtz(filename, prefix='', amplitudes='', phases='', weights='None',
+    def load_mtz(filename, prefix='', amplitudes='', phases='', weights='',
             reso_low=0, reso_high=0, quiet=1, *, _self=cmd):
         '''
 DESCRIPTION
@@ -1832,7 +1832,21 @@ ARGUMENTS
     reso_high = float: maximum resolution {default: 0, read from file}
 
         '''
-        raise pymol.IncentiveOnlyException()
+        if bool(amplitudes) != bool(phases):
+            raise pymol.CmdException('need either both or none of'
+                    ' "amplitudes" and "phases" arguments')
+
+        if not prefix:
+            prefix = os.path.basename(filename).rsplit('.', 1)[0]
+
+        amp_col = amplitudes.rsplit('/', 1)[-1] if amplitudes else ''
+        phase_col = phases.rsplit('/', 1)[-1] if phases else ''
+        weight_col = weights.rsplit('/', 1)[-1] if weights else ''
+
+        with _self.lockcm:
+            return _cmd.load_mtz(_self._COb, str(filename), str(prefix),
+                    str(amp_col), str(phase_col), str(weight_col),
+                    int(quiet))
 
     def loadall(pattern, group='', quiet=1, _self=cmd, **kwargs):
         '''
