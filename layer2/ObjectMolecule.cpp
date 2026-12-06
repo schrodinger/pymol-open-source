@@ -7682,6 +7682,11 @@ static char* sdl_mol_prop_name(const char* prop, short* isprop)
 
 static short is_sdl_mol_prop_name(const char* prop)
 {
+  // Only a line starting with '>' can be a data header
+  if (prop[0] != '>') {
+    return false;
+  }
+
   short isprop;
   char* cctmp = pymol::malloc<char>(strlen(prop) + 1);
   strcpy(cctmp, prop);
