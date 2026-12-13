@@ -108,6 +108,29 @@ jobs:
         conda activate $env:CONDA_ENV_NAME
         pymol -ckqy testing\testing.py --run all
 
+    - name: Install Conda Step Windows
+      shell: pwsh
+      run: |
+        conda install -n $env:CONDA_ENV_NAME -c conda-forge conda-pack -y
+
+    - name: Package Windows environment
+      shell: pwsh
+      run: |
+        conda activate $env:CONDA_ENV_NAME
+
+        conda-pack `
+          -n $env:CONDA_ENV_NAME `
+          -o pymol-windows-py${{ matrix.python-version }}.zip `
+          --format zip
+
+    - name: Upload Windows executable
+      uses: actions/upload-artifact@v4
+      with:
+        name: pymol-windows-py${{ matrix.python-version }}
+        path: pymol-windows-py${{ matrix.python-version }}.zip
+        if-no-files-found: error
+        compression-level: 0
+
 
   build-MacOS:
 
