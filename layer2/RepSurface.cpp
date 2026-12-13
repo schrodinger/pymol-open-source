@@ -3017,7 +3017,8 @@ Rep* RepSurface::recolor()
           rc++;
         } else {
           if (color_smoothing && distDiff < color_smoothing_threshold && pai2) {
-            const float* c2;
+            float color1[3];
+            float color2[3];
             float weight, weight2;
             if (color_smoothing == 1) {
               weight =
@@ -3026,12 +3027,12 @@ Rep* RepSurface::recolor()
               weight = 1.f + (distDiff / color_smoothing_threshold);
             }
             weight2 = 2.f - weight;
-            c0 = ColorGet(G, c1);
-            c2 = ColorGet(G, pai2->color);
+            ColorGetEncoded(G, c1, color1);
+            ColorGetEncoded(G, pai2->color, color2);
             *(rc++) = c1;
-            *(vc++) = ((weight * (*(c0++))) + (weight2 * (*(c2++)))) / 2.f;
-            *(vc++) = ((weight * (*(c0++))) + (weight2 * (*(c2++)))) / 2.f;
-            *(vc++) = ((weight * (*(c0++))) + (weight2 * (*(c2++)))) / 2.f;
+            *(vc++) = ((weight * color1[0]) + (weight2 * color2[0])) / 2.f;
+            *(vc++) = ((weight * color1[1]) + (weight2 * color2[1])) / 2.f;
+            *(vc++) = ((weight * color1[2]) + (weight2 * color2[2])) / 2.f;
           } else {
             c0 = ColorGet(G, c1);
             *(rc++) = c1;
