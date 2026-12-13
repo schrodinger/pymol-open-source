@@ -3027,8 +3027,8 @@ Rep* RepSurface::recolor()
               weight = 1.f + (distDiff / color_smoothing_threshold);
             }
             weight2 = 2.f - weight;
-            ColorGetEncoded(G, c1, color1);
-            ColorGetEncoded(G, pai2->color, color2);
+            copy3f(ColorGet(G, c1), color1);
+            copy3f(ColorGet(G, pai2->color), color2);
             *(rc++) = c1;
             *(vc++) = ((weight * color1[0]) + (weight2 * color2[0])) / 2.f;
             *(vc++) = ((weight * color1[1]) + (weight2 * color2[1])) / 2.f;
