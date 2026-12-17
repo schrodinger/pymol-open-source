@@ -10556,6 +10556,56 @@ static void PackSortedIndices(int n, int* x, int rec_size, void* data)
   }
 }
 
+/**
+ * @brief Applies a fitted TTT that superposes @a mobile_sele onto
+ *        @a target_sele, as dispatched by cSetting_matrix_mode: coordinates
+ *        (0), object TTT (1) or object state matrix (2).
+ * @param ttt fitted transform (legacy row-major TTT)
+ */
+static void applyFitTTT(PyMOLGlobals* G, SelectorID_t mobile_sele,
+    SelectorID_t target_sele, int mobile_state, int target_state,
+    const float* ttt, int quiet)
+{
+  const int matrix_mode = SettingGet<int>(G, cSetting_matrix_mode);
+  if (matrix_mode <= 0) {
+    ObjectMoleculeOpRec op;
+    ObjectMoleculeOpRecInit(&op);
+    op.code = OMOP_TTTF;
+    std::copy_n(ttt, 16, op.ttt);
+    ExecutiveObjMolSeleOp(G, mobile_sele, &op);
+    return;
+  }
+
+  auto* src_obj = SelectorGetFirstObjectMolecule(G, mobile_sele);
+  auto* trg_obj = SelectorGetSingleObjectMolecule(G, target_sele);
+  if (!src_obj || !trg_obj) {
+    return;
+  }
+
+  // match the target's TTT and state matrix before combining the fit
+  ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 1, 1, target_state,
+      mobile_state, false, 0, quiet);
+  ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 2, 2, target_state,
+      mobile_state, false, 0, quiet);
+
+  switch (matrix_mode) {
+  case 1:
+    ExecutiveCombineObjectTTT(G, src_obj->Name, ttt, true, -1);
+    break;
+  case 2: {
+    double homo[16], *src_homo;
+    convertTTTfR44d(ttt, homo);
+    if (ExecutiveGetObjectMatrix(
+            G, src_obj->Name, mobile_state, &src_homo, false)) {
+      if (src_homo) { // nullptr means identity
+        left_multiply44d44d(src_homo, homo);
+      }
+      ExecutiveSetObjectMatrix(G, src_obj->Name, mobile_state, homo);
+    }
+  } break;
+  }
+}
+
 /*========================================================================*/
 int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
     float refine, int max_cyc, int quiet, const char* oname, int state1,
@@ -10581,10 +10631,6 @@ int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
 
   bool ignore_case = SettingGetGlobal_b(G, cSetting_ignore_case);
   bool ignore_case_chain = SettingGetGlobal_b(G, cSetting_ignore_case_chain);
-
-  int matrix_mode = SettingGetGlobal_i(G, cSetting_matrix_mode);
-  if (matrix_mode < 0)
-    matrix_mode = 0; /* for now */
 
   if (matchmaker == -1) {
     /* matchmaker -1 is the same as matchmaker 0 except that the
@@ -11132,50 +11178,7 @@ int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
           }
         }
         if (ok && mode == 2) {
-          if (matrix_mode > 0) {
-
-            ObjectMolecule *src_obj, *trg_obj;
-            src_obj = SelectorGetFirstObjectMolecule(
-                G, sele1); /* get at least one object */
-            trg_obj = SelectorGetSingleObjectMolecule(G, sele2);
-
-            /* first we need to make sure that the object being moved
-               matches the target with respect to both the TTT and the
-               object's state matrix (if any) */
-
-            if (src_obj && trg_obj) {
-              ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 1,
-                  1, /* TTT mode */
-                  state2, state1, false, 0, quiet);
-
-              ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 2,
-                  2, /* Object state mode */
-                  state2, state1, false, 0, quiet);
-
-              switch (matrix_mode) {
-              case 1: /* TTTs */
-                ExecutiveCombineObjectTTT(G, src_obj->Name, op2.ttt, true, -1);
-                break;
-              case 2: {
-                double homo[16], *src_homo;
-                convertTTTfR44d(op2.ttt, homo);
-                if (ExecutiveGetObjectMatrix(
-                        G, src_obj->Name, state1, &src_homo, false)) {
-                  if (src_homo) { // nullptr means identity
-                    left_multiply44d44d(src_homo, homo);
-                  }
-                  ExecutiveSetObjectMatrix(G, src_obj->Name, state1, homo);
-                }
-              } break;
-              }
-              /* next we need to update the object's TTT matrix to reflect
-                 the transformation */
-            }
-          } else { /* matrix_mode is zero -- legacy behavior */
-            /* this will transform the actual coordinates */
-            op2.code = OMOP_TTTF;
-            ExecutiveObjMolSeleOp(G, sele1, &op2);
-          }
+          applyFitTTT(G, sele1, sele2, state1, state2, op2.ttt, quiet);
         }
       }
     } else {
@@ -17702,26 +17705,10 @@ pymol::Result<pymol::usalign::TMAlignResult> ExecutiveUSalign(PyMOLGlobals* G,
     // Create TTT: pretranslate=0, rotate=q, posttranslate=t
     pymol::TTT ttt(glm::vec3(0.0f), q, t);
 
-    // Convert to legacy float[16] format for ExecuteCombineObjectTTT
-    auto legacy = pymol::TTT::as_pymol_2_legacy(ttt);
-    float tttf[16];
-    std::memcpy(tttf, glm::value_ptr(legacy), 16 * sizeof(float));
-
-    // Follow the same pattern as ExecutiveAlign:
-    // 1. Copy target's TTT and state matrix to mobile (reset to same frame)
-    // 2. Combine the alignment transform (reverse_order=true)
-    // Note: Only the first object in the mobile selection is transformed,
-    // matching ExecutiveAlign behavior for multi-object selections.
-    ObjectMolecule* mobile_obj = SelectorGetFirstObjectMolecule(G, sele_mobile);
-    ObjectMolecule* target_obj =
-        SelectorGetSingleObjectMolecule(G, sele_target);
-    if (mobile_obj && target_obj) {
-      ExecutiveMatrixCopy(G, target_obj->Name, mobile_obj->Name, 1, 1,
-          target_state, mobile_state, false, 0, quiet);
-      ExecutiveMatrixCopy(G, target_obj->Name, mobile_obj->Name, 2, 2,
-          target_state, mobile_state, false, 0, quiet);
-      ExecutiveCombineObjectTTT(G, mobile_obj->Name, tttf, true, -1);
-    }
+    // Apply by matrix_mode, like ExecutiveAlign
+    const auto legacy = pymol::TTT::as_pymol_2_legacy(ttt);
+    applyFitTTT(G, sele_mobile, sele_target, mobile_state, target_state,
+        glm::value_ptr(legacy), quiet);
   }
 
   // Create alignment object
