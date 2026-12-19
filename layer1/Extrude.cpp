@@ -15,6 +15,8 @@ I* Additional authors of this source file include:
 Z* -------------------------------------------------------------------
 */
 
+#include <cmath>
+
 #include"os_predef.h"
 #include"os_std.h"
 #include"os_gl.h"
@@ -488,7 +490,7 @@ CExtrude *ExtrudeNew(PyMOLGlobals * G)
   return (I);
 }
 
-void ExtrudeBuildNormals1f(CExtrude * I)
+void ExtrudeBuildNormals1f(CExtrude* I, bool closed)
 {
   int a;
   float *v;
@@ -503,6 +505,25 @@ void ExtrudeBuildNormals1f(CExtrude * I)
       copy3f(v - 6, v + 3);
       get_system2f3f(v, v + 3, v + 6);  /* the rest are relative to first */
       v += 9;
+    }
+  }
+
+  if (closed && I->N > 2) {
+    float const* const first = I->n;
+    float const* const last = I->n + 9 * (I->N - 1);
+    float const twist = std::atan2(
+        dot_product3f(last + 3, first + 6), dot_product3f(last + 3, first + 3));
+    for (a = 1; a < I->N; a++) {
+      float const angle = -twist * a / (I->N - 1);
+      float const cos_a = std::cos(angle);
+      float const sin_a = std::sin(angle);
+      float* const frame = I->n + 9 * a;
+      for (int k = 3; k < 6; ++k) {
+        float const y = frame[k];
+        float const z = frame[k + 3];
+        frame[k] = cos_a * y + sin_a * z;
+        frame[k + 3] = cos_a * z - sin_a * y;
+      }
     }
   }
 
