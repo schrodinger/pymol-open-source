@@ -63,7 +63,13 @@ int ExtrudeComputePuttyScaleFactors(CExtrude * I, ObjectMolecule * obj,
 				    float power, float range,
 				    float min_scale, float max_scale, int smooth_window);
 
-void ExtrudeBuildNormals1f(CExtrude * I);
+/**
+ * @brief Build each frame from its tangent, carrying the first (arbitrary)
+ * frame along the curve.
+ * @param closed the curve is a ring whose last point is its first: spread the
+ * frames' twist around it, so that the last frame matches the first
+ */
+void ExtrudeBuildNormals1f(CExtrude* I, bool closed = false);
 void ExtrudeBuildNormals2f(CExtrude * I);
 int ExtrudeComputeTangents(CExtrude * I);
 int ExtrudeCylindersToCGO(CExtrude * I, CGO *cgo, float tube_radius);
