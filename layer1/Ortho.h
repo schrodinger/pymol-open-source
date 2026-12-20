@@ -121,6 +121,7 @@ std::string OrthoFeedbackOut(PyMOLGlobals* G, COrtho& ortho);
  * @note strs will be std::moved into the Ortho instance
  */
 void OrthoSetWizardPrompt(PyMOLGlobals* G, std::vector<std::string> strs);
+void OrthoSetInfoTextFromString(PyMOLGlobals* G, std::string text);
 
 int OrthoGetOverlayStatus(PyMOLGlobals * G);
 void OrthoPasteIn(PyMOLGlobals * G, const char *buffer);

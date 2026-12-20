@@ -3954,6 +3954,17 @@ static int SceneDeferClickWhen(Block * block, int button, int x, int y, double w
   return 1;
 }
 
+int CScene::mouseMove(int x, int y, int mod)
+{
+  PyMOLGlobals* G = m_G;
+  auto when = UtilGetSeconds(G);
+  std::function<void()> deferred = [=]() {
+    SceneMouseMove(this, x, y, mod, when);
+  };
+  OrthoDefer(G, std::move(deferred));
+  return 1;
+}
+
 int CScene::drag(int x, int y, int mod) //Originally SceneDeferDrag
 {
   PyMOLGlobals *G = m_G;

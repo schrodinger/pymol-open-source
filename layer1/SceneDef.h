@@ -178,6 +178,7 @@ class CScene : public Block {
 
   virtual int click(int button, int x, int y, int mod) override;
   virtual int release(int button, int x, int y, int mod) override;
+  virtual int mouseMove(int x, int y, int mod) override;
   virtual int drag(int x, int y, int mod) override;
   virtual void draw(CGO* orthoCGO) override;
   virtual void reshape(int width, int height) override;

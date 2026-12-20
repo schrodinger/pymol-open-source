@@ -31,6 +31,46 @@ Z* -------------------------------------------------------------------
 #include "Menu.h"
 #include "Executive.h"
 #include "Ortho.h"
+#include "ObjectMolecule.h"
+#include "PyMOL.h"
+#include "Selector.h"
+
+#include <optional>
+
+std::optional<SeqCellIdx> FindRowColFromSele(
+    PyMOLGlobals* G, const ObjectMolecule& obj, const char* sele_name)
+{
+  SeqCellIdx toReturn;
+  CSeq* I = G->Seq;
+
+  int sele_idx = SelectorIndexByName(G, sele_name);
+  if (sele_idx < 0) {
+    return std::nullopt;
+  }
+  const AtomInfoType* atInfo = obj.AtomInfo.data();
+  for (int i = 0; i < I->NRow; i++) {
+    auto& row = I->Row[i];
+    if (strcmp(row.name, obj.Name) == 0) {
+      for (int j = 0; j < row.nCol; j++) {
+        auto& col = row.col[j];
+        if (col.spacer)
+          continue;
+
+        int* atom_list = row.atom_lists.data() + col.atom_at;
+        int current_atom_in_list;
+        while ((current_atom_in_list = (*(atom_list++))) >= 0) {
+          if (SelectorIsMember(
+                  G, atInfo[current_atom_in_list].selEntry, sele_idx)) {
+            toReturn.rowNum = i;
+            toReturn.colNum = j;
+            return toReturn;
+          }
+        }
+      }
+    }
+  }
+  return std::nullopt;
+}
 #include "CGO.h"
 
 static int SeqFindRowCol(PyMOLGlobals * G, int x, int y, int *row_num_ptr,
@@ -507,11 +547,25 @@ void CSeq::draw(CGO* orthoCGO)
         y1 += DIP2PIXEL(I->LineHeight);
       }
 
-      if(I->Handler->box_active) {
-        int box_row = I->Handler->box_row;
-        if((box_row >= 0) && (box_row < I->NRow)) {
-          int start_col = I->Handler->box_start_col;
-          int stop_col = I->Handler->box_stop_col;
+      if (I->Handler->box_active || I->Handler->hover_idx) {
+        int box_row = -1;
+        int start_col = -1;
+        int stop_col = -1;
+
+        if (I->Handler->hover_idx) {
+          const auto& idx = *I->Handler->hover_idx;
+          box_row = idx.rowNum;
+          start_col = idx.colNum;
+          stop_col = idx.colNum;
+        }
+        // a selection drag box takes precedence over the hover box
+        if (I->Handler->box_active) {
+          box_row = I->Handler->box_row;
+          start_col = I->Handler->box_start_col;
+          stop_col = I->Handler->box_stop_col;
+        }
+
+        if ((box_row >= 0) && (box_row < I->NRow)) {
           if(start_col > stop_col) {
             int tmp = stop_col;
             stop_col = start_col;
@@ -737,4 +791,37 @@ Block *SeqGetBlock(PyMOLGlobals * G)
   {
     return (I);
   }
+}
+
+void SeqLiaison(PyMOLGlobals* G, ObjectMolecule* obj, const AtomInfoType* ai)
+{
+  CSeq* I = G->Seq;
+  if (!I || !I->Handler) {
+    return;
+  }
+
+  const auto prev_hover_idx = I->Handler->hover_idx;
+  bool found = false;
+  if (ai && obj) {
+    const char* probe_name = "_hover_probe";
+    auto sele_str = ObjectMoleculeGetAtomSele(obj, ai - obj->AtomInfo.data());
+
+    SelectorCreate(G, probe_name, sele_str.c_str(), nullptr, true, nullptr);
+    if (auto idx_result = FindRowColFromSele(G, *obj, probe_name)) {
+      I->Handler->hover_idx = *idx_result;
+      found = true;
+    }
+    ExecutiveDelete(G, probe_name);
+  }
+
+  if (!found) {
+    I->Handler->hover_idx = std::nullopt;
+  }
+
+  if (I->Handler->hover_idx != prev_hover_idx) {
+    OrthoInvalidateDoDraw(G);
+  }
+
+  SeqDirty(G);
+  PyMOL_NeedRedisplay(G->PyMOL);
 }
