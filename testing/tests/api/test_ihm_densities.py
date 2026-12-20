@@ -415,8 +415,8 @@ def test_fetch_ihm_pdb_id_uses_cached_cif(web: FakeWeb, tmp_path: Path) -> None:
 @pytest.mark.parametrize('code, name', [('9zz9', '9zz9'),
                                         ('pdb_00009zz9', '9zz9'),
                                         ('PDB_00009ZZ9', '9ZZ9')])
-def test_fetch_ihm_pdb_id_downloads_legacy_code(web: FakeWeb, tmp_path: Path,
-                                                code: str, name: str) -> None:
+def test_fetch_ihm_pdb_id_fetches_extended_id(web: FakeWeb, tmp_path: Path,
+                                              code: str, name: str) -> None:
     fetched = []
 
     def fake_fetch(code, type, file, **kwargs):
@@ -425,7 +425,7 @@ def test_fetch_ihm_pdb_id_downloads_legacy_code(web: FakeWeb, tmp_path: Path,
 
     with patch.object(cmd, 'fetch', fake_fetch):
         assert cmd.fetch_ihm(code, path=str(tmp_path)) == name
-    assert fetched == [('9zz9', 'cif')]
+    assert fetched == [('pdb_00009zz9', 'cif')]
     assert (tmp_path / '9zz9.cif').exists()
     assert cmd.count_states(name) == 3
 

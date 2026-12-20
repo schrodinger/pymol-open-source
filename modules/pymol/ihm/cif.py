@@ -31,37 +31,6 @@ def read_categories(contents: str | bytes,
     return cmd._cmd.cif_get_categories(contents, list(names))
 
 
-LEGACY_PDB_LENGTH = 4
-EXTENDED_PDB_LENGTH = 8
-
-
-def _split_pdb_id(code: str) -> tuple[str, str, str] | None:
-    """
-    Parse a legacy (1abc) or extended (pdb_00001abc) PDB ID with an
-    optional chain suffix (1abcA, 1abc_A, pdb_00001abc.A).
-
-    :param code: ID as typed by the user
-    :return: (extended ID, default object name, chain) or None
-    """
-    if code[:4].lower() == 'pdb_':
-        ext = code[4:4 + EXTENDED_PDB_LENGTH]
-        rest = code[4 + EXTENDED_PDB_LENGTH:]
-    elif '1' <= code[:1] <= '9':
-        ext, rest = '0000' + code[:LEGACY_PDB_LENGTH], code[LEGACY_PDB_LENGTH:]
-    elif code[:1] == '0':
-        ext, rest = code[:EXTENDED_PDB_LENGTH], code[EXTENDED_PDB_LENGTH:]
-    else:
-        return None
-
-    if len(ext) != EXTENDED_PDB_LENGTH or not ext.isalnum():
-        return None
-
-    name = (ext[4:] if ext.startswith('0000') else 'pdb_' + ext) + rest
-    if rest[:1] in ('.', '_', '-', ':'):
-        rest = rest[1:]
-    return 'pdb_' + ext.lower(), name, rest
-
-
 def entry_file(code: str, path: str, quiet: int,
                 _self=cmd) -> tuple[str, str, bool]:
     """Find or download the mmCIF file of an entry.
@@ -69,7 +38,7 @@ def entry_file(code: str, path: str, quiet: int,
     :param code: PDB ID or local mmCIF file name
     :return: (entry name, mmCIF file name, is a local file of the user)
     """
-    from pymol.importing import filename_to_objectname
+    from pymol.importing import _split_pdb_id, filename_to_objectname
     if os.path.isfile(code):
         return filename_to_objectname(code, _self=_self), code, True
 
@@ -80,11 +49,9 @@ def entry_file(code: str, path: str, quiet: int,
     cif_file = os.path.join(path, entry.lower() + '.cif')
     if not os.path.exists(cif_file):
         os.makedirs(path, exist_ok=True)
-        # cmd.fetch takes legacy IDs (4 characters) for pdb_0000xxxx
-        fetch_code = pdb_id[0].removeprefix('pdb_0000')
         try:
             with open(cif_file + '.part', 'wb') as handle:
-                _self.fetch(fetch_code, type='cif', file=handle, async_=0,
+                _self.fetch(pdb_id[0], type='cif', file=handle, async_=0,
                             quiet=quiet)
             os.replace(cif_file + '.part', cif_file)
         finally:
