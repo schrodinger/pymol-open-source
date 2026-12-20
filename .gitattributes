@@ -1,1 +1,6 @@
 *.pkl binary
+
+# Test CIFs keep LF on Windows checkouts: multi-line CIF values keep their
+# line endings, and tests compare them with BinaryCIF twins written with LF.
+testing/data/**/*.cif text eol=lf
+*.bcif binary
