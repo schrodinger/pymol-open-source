@@ -28,6 +28,7 @@ Z* -------------------------------------------------------------------
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include"os_gl.h"
 #include"pymol/memory.h"
@@ -114,7 +115,12 @@ bool OrthoCommandIsEmpty(COrtho& ortho);
 void OrthoFeedbackIn(COrtho& ortho, std::string str);
 std::string OrthoFeedbackOut(PyMOLGlobals* G, COrtho& ortho);
 
-void OrthoSetWizardPrompt(PyMOLGlobals * G, char *vla);
+/**
+ * @brief Set the wizard prompt lines to be displayed in the Ortho window
+ * @param strs a vector of strings, each string is a line in the prompt
+ * @note strs will be std::moved into the Ortho instance
+ */
+void OrthoSetWizardPrompt(PyMOLGlobals* G, std::vector<std::string> strs);
 
 int OrthoGetOverlayStatus(PyMOLGlobals * G);
 void OrthoPasteIn(PyMOLGlobals * G, const char *buffer);

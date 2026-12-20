@@ -196,19 +196,20 @@ void WizardRefresh(PyMOLGlobals * G)
 {
 
   CWizard *I = G->Wizard;
-  char *vla = nullptr;
+  std::vector<std::string> vec;
   pymol::pautoblock block(G);
 
   /* get the current prompt */
   auto wiz = WizardGet(G);
   if (wiz) {
     auto P_list = WizardCallPython(G, wiz, "get_prompt", PyObject_CallMethod, "");
-    if(P_list)
-      PConvPyListToStringVLA(P_list, &vla);
+    if (P_list) {
+      PConvFromPyObject(G, P_list, vec);
+    }
     Py_XDECREF(P_list);
   }
 
-  OrthoSetWizardPrompt(G, vla);
+  OrthoSetWizardPrompt(G, std::move(vec));
 
   /* get the current panel list */
 
