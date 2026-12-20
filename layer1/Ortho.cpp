@@ -95,6 +95,7 @@ public:
   int BusyStatus[4]{};
   char BusyMessage[255]{};
   std::vector<std::string> WizardPromptVec{};
+  std::string InfoBoxText{};
   int SplashFlag{};
   int HaveSeqViewer{};
   BlockRect LoopRect{};
@@ -316,6 +317,25 @@ void OrthoSetWizardPrompt(PyMOLGlobals* G, std::vector<std::string> strs)
 {
   COrtho* I = G->Ortho;
   I->WizardPromptVec = std::move(strs);
+}
+
+/**
+ * Sets the text for the on-screen information box from a std::string.
+ * This function populates the information box text, creating a block of
+ * C-style strings. It sets the ortho as dirty
+ * @param G A pointer to the global PyMOL context.
+ * @param text The string to display. Newlines will be treated as line breaks.
+ */
+void OrthoSetInfoTextFromString(PyMOLGlobals* G, std::string text)
+{
+  COrtho* I = G->Ortho;
+  if (I->InfoBoxText == text) {
+    return;
+  }
+  I->InfoBoxText = std::move(text);
+
+  OrthoInvalidateDoDraw(G);
+  OrthoDirty(G);
 }
 
 /*========================================================================*/
@@ -2312,6 +2332,20 @@ void OrthoDrawWizardPrompt(PyMOLGlobals* G, CGO* orthoCGO)
     OrthoDrawPromptImpl(
         G, I->WizardPromptVec, promptRect, prompt_mode, orthoCGO);
   }
+
+  if (!I->InfoBoxText.empty()) {
+    BlockRect infoBoxRect{};
+    infoBoxRect.bottom = I->TextBottom;
+    infoBoxRect.right = I->Width;
+    if (SettingGet<bool>(G, cSetting_internal_gui)) {
+      infoBoxRect.right -=
+          DIP2PIXEL(SettingGet<int>(G, cSetting_internal_gui_width));
+    }
+    const std::vector<std::string> infoArr{I->InfoBoxText};
+    AdjustPromptRect(G, infoArr, prompt_mode, infoBoxRect,
+        PromptExpandVertical::Up, PromptExpandHorizontal::Left);
+    OrthoDrawPromptImpl(G, infoArr, infoBoxRect, prompt_mode, orthoCGO);
+  }
 }
 
 static void OrthoLayoutPanel(
@@ -2651,6 +2685,11 @@ int OrthoDrag(PyMOLGlobals* G, int x, int y, int mod)
   } else if (I->ClickedIn) {
     block = I->ClickedIn;
     handled = block->drag(x, y, mod);
+  } else {
+    block = G->Ortho->findBlock(x, y);
+    if (block != nullptr) {
+      block->mouseMove(x, y, mod);
+    }
   }
   if (handled &&
       block !=

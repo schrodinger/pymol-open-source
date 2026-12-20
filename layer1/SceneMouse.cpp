@@ -8,6 +8,7 @@
 #include "ObjectGadget.h"
 #include "ObjectMolecule.h"
 #include "ObjectSlice.h"
+#include "Ortho.h"
 #include "P.h"
 #include "PyMOLGlobals.h"
 #include "PyMOLObject.h"
@@ -2033,4 +2034,95 @@ void SceneDrag(Block* block, int x, int y, int mod, double when)
       I->PossibleSingleClick = false;
     }
   }
+}
+
+/**
+ * Shows information about the atom under the cursor in the hover info box
+ * (granularity from mouse_selection_mode) and highlights its residue in the
+ * sequence viewer.
+ */
+void SceneMouseMove(Block* block, int x, int y, int mod, double when)
+{
+  PyMOLGlobals* G = block->m_G;
+  CScene* I = G->Scene;
+  const AtomInfoType* ai = nullptr;
+  ObjectMolecule* mol = nullptr;
+  std::string infoSummary;
+
+  if (stereo_via_adjacent_array(I->StereoMode)) {
+    x = get_stereo_x(x, nullptr, I->Width, nullptr);
+  }
+  if (SceneDoXYPick(G, x, y, ClickSide::None)) {
+    auto obj = I->LastPicked.context.object;
+    if (obj && obj->type == cObjectMolecule) {
+      mol = dynamic_cast<ObjectMolecule*>(obj);
+      if (mol == nullptr) {
+        return;
+      }
+      int atomv = I->LastPicked.src.index;
+      ai = &mol->AtomInfo[atomv];
+      int resv = ai->resv;
+      std::string resn = LexStr(G, ai->resn);
+      std::string atomn = LexStr(G, ai->name);
+      std::string chain = LexStr(G, ai->chain);
+      std::string segi = LexStr(G, ai->segi);
+      std::string objn = obj->Name;
+
+      bool isProtein = AtomInfoKnownProteinResName(resn.c_str());
+      auto selection_mode = static_cast<InfoLevel>(
+          SettingGet<int>(G, cSetting_mouse_selection_mode));
+
+      switch (selection_mode) {
+      case InfoLevel::Atoms:
+        if (chain.length() != 0) {
+          infoSummary = pymol::string_format(
+              "%s %s: %s %d, %s %d", objn, chain, resn, resv, atomn, atomv);
+        } else {
+          infoSummary = pymol::string_format(
+              "%s %s %d, %s %d", objn, resn, resv, atomn, atomv);
+        }
+        break;
+      case InfoLevel::Residues:
+        if (chain.length() != 0) {
+          infoSummary =
+              pymol::string_format("%s %s: %s %d", objn, chain, resn, resv);
+        } else {
+          infoSummary = pymol::string_format("%s %s %d", objn, resn, resv);
+        }
+        break;
+      case InfoLevel::Chains:
+        infoSummary = pymol::string_format("%s %s", objn, chain);
+        break;
+      case InfoLevel::Segments:
+        infoSummary = pymol::string_format("%s %s", objn, segi);
+        break;
+      case InfoLevel::Objects:
+        infoSummary = pymol::string_format("%s", objn);
+        break;
+      case InfoLevel::Molecules:
+        if (isProtein) {
+          infoSummary = pymol::string_format("%s", objn);
+        } else {
+          infoSummary = pymol::string_format("%s %s %d", objn, resn, resv);
+        }
+        break;
+      case InfoLevel::CAlphas:
+        if (atomn == "CA") {
+          if (chain.length() != 0) {
+            infoSummary = pymol::string_format(
+                "%s %s: %s %d, %s %d", objn, chain, resn, resv, atomn, atomv);
+          } else {
+            infoSummary = pymol::string_format(
+                "%s %s %d, %s %d", objn, resn, resv, atomn, atomv);
+          }
+        }
+        break;
+      }
+    }
+  }
+  SeqLiaison(G, mol, ai);
+  if (!SettingGet<bool>(G, cSetting_hover_info_box)) {
+    infoSummary.clear();
+  }
+  OrthoSetInfoTextFromString(G, std::move(infoSummary));
 }

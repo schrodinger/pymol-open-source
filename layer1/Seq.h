@@ -20,7 +20,21 @@ Z* -------------------------------------------------------------------
 #include "Ortho.h"
 #include "PyMOLObject.h"
 #include "ScrollBar.h"
+#include <optional>
 #include <vector>
+
+struct AtomInfoType;
+class ObjectMolecule;
+
+struct SeqCellIdx {
+  int rowNum;
+  int colNum;
+  bool operator==(const SeqCellIdx& other) const
+  {
+    return rowNum == other.rowNum && colNum == other.colNum;
+  }
+  bool operator!=(const SeqCellIdx& other) const { return !(*this == other); }
+};
 
 struct CSeqCol {
   int start;
@@ -68,6 +82,7 @@ struct CSeqHandler {
   int box_row{};
   int box_start_col{};
   int box_stop_col{};
+  std::optional<SeqCellIdx> hover_idx;
 };
 
 struct CSeq : public Block {
@@ -108,5 +123,30 @@ void SeqSetRow(PyMOLGlobals * G, std::vector<CSeqRow>&& row, int nRow);
 void SeqDirty(PyMOLGlobals * G);        /* sequence dirty -- need to update selections */
 void SeqChanged(PyMOLGlobals * G);      /* sequence changed -- need to rebuild */
 void SeqUpdate(PyMOLGlobals * G);
+
+/**
+ * Links an atom in the 3D view to its residue in the sequence viewer.
+ * Given a specific atom, it determines which row and column corresponds to
+ * the atom and updates the sequence handler's hover state.
+ *
+ * @param G A pointer to the global PyMOL context.
+ * @param obj The molecule object containing the atom.
+ * @param ai A pointer to the atom's information. Pass nullptr to clear the
+ * hover state.
+ */
+void SeqLiaison(PyMOLGlobals* G, ObjectMolecule* obj, const AtomInfoType* ai);
+
+/**
+ * Finds the first sequence viewer cell of `obj` that contains an atom from
+ * the named selection.
+ *
+ * @param G A pointer to the global PyMOL context.
+ * @param obj The molecular object to search within.
+ * @param sele_name The name of the atom selection to find.
+ * @return row and column of the found cell, or std::nullopt if the selection
+ * does not exist or none of its atoms are in the sequence viewer.
+ */
+std::optional<SeqCellIdx> FindRowColFromSele(
+    PyMOLGlobals* G, const ObjectMolecule& obj, const char* sele_name);
 
 #endif

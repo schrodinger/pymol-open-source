@@ -52,6 +52,17 @@ struct Block {
   virtual void reshape(int width, int height);
   virtual int click(int button, int x, int y, int mod) { return 0; }
   virtual int cursor (int x, int y, int mod) { return 0; }
+  /**
+   * Process mouse move
+   *
+   * @param x - x mouse position
+   * @param y - y mouse position
+   * @param mod - modifier key
+   *
+   * @return int - 1 if successful. 0 otherwise
+   */
+  virtual int mouseMove(int x, int y, int mod) { return 0; }
+
   virtual int drag (int x, int y, int mod) { return 0; }
   virtual int release (int button, int x, int y, int mod) { return 0; }
   Block(PyMOLGlobals * _G) : m_G(_G){}

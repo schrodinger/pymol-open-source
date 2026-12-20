@@ -497,6 +497,7 @@ class PyMOLDesktopGUI(object):
                 ('check', 'Specular Reflections', 'specular', 1.0), # offvalue=0.0,
                 ('check', 'Animation', 'animation', 1),
                 ('check', 'Roving Detail', 'roving_detail', 1),
+                ('check', 'Hover Info Box', 'hover_info_box', 1)
             ]),
             ('menu', 'Setting', [
                 ('command', 'Edit All...', self.settings_edit_all_dialog),

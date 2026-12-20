@@ -81,6 +81,19 @@ void SceneDrag(Block* block, int x, int y, int mod, double when);
 void SceneMouseMove(Block* block, int x, int y, int mod, double when);
 
 /**
+ * Granularity of the hover info box, matching mouse_selection_mode
+ */
+enum class InfoLevel {
+  Atoms,
+  Residues,
+  Chains,
+  Segments,
+  Objects,
+  Molecules,
+  CAlphas
+};
+
+/**
  * Deselect or toggle off entries
  * @param button button pressed
  * @param mod modifier key
