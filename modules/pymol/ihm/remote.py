@@ -6,26 +6,28 @@ Knows nothing about IHM categories.
 from __future__ import annotations
 
 import bisect
+import http.client
 import io
+import json
 import os
 import posixpath
 import re
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pymol import CmdException, colorprinting
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
     from collections.abc import Callable, Iterator
-
-    import requests
 
 cmd = sys.modules["pymol.cmd"]
 
@@ -43,8 +45,6 @@ MB = 1e6
 TAIL_BYTES = 1 << 18
 MAX_GAP = 1 << 20
 MAX_REQUEST = 64 << 20
-
-_session: requests.Session | None = None
 
 
 @dataclass
@@ -98,24 +98,79 @@ def _url_name(url: str) -> str:
     return posixpath.basename(urllib.parse.urlparse(url).path)
 
 
-def _request(method: str, url: str, *, headers: dict[str, str] | None = None,
-             stream: bool = False) -> requests.Response:
+class _Response:
+    """An HTTP response whose body is read on demand.
+
+    :ivar url: URL after redirects
+    :raises CmdException: from content and iter_content on network errors
+    """
+
+    def __init__(self, url: str,
+                 handle: http.client.HTTPResponse | urllib.error.HTTPError
+                 ) -> None:
+        self.url = getattr(handle, 'url', None) or url
+        self.status_code: int = handle.code
+        self.headers = handle.headers
+        self._handle = handle
+        self._content: bytes | None = None
+
+    @property
+    def content(self) -> bytes:
+        if self._content is None:
+            self._content = b''.join(self.iter_content(1 << 20))
+        return self._content
+
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+        try:
+            while chunk := self._handle.read(chunk_size):
+                yield chunk
+        except (OSError, http.client.HTTPException) as e:
+            raise CmdException(f'{self.url}: {e}') from e
+
+    def json(self) -> Any:
+        return json.loads(self.content)
+
+    def close(self) -> None:
+        self._handle.close()
+
+
+class _SameMethodRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects with the original method, so HEAD stays HEAD
+    (Python 3.9 turns it into GET, downloading the whole file)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.method = req.get_method()
+        return new
+
+
+def _open(method: str, url: str, headers: dict[str, str]) -> _Response:
+    """One HTTP request, following redirects. Error statuses are returned
+    as responses, not raised.
+
+    :raises CmdException: on connection errors and invalid URLs
+    """
+    headers = {'User-Agent': f'PyMOL/{cmd.get_version()[0]}', **headers}
+    try:
+        req = urllib.request.Request(url, headers=headers, method=method)
+        opener = urllib.request.build_opener(_SameMethodRedirect)
+        return _Response(url, opener.open(req, timeout=TIMEOUT))
+    except urllib.error.HTTPError as e:
+        return _Response(url, e)
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise CmdException(f'{url}: {e}') from e
+
+
+def _request(method: str, url: str, *,
+             headers: dict[str, str] | None = None) -> _Response:
     """HTTP request that waits and retries while rate limited, as Zenodo
     is after a few dozen quick requests.
 
     :raises CmdException: on connection errors
     """
-    global _session
-    import requests
-    if _session is None:
-        _session = requests.Session()
-        _session.headers['User-Agent'] = f'PyMOL/{cmd.get_version()[0]}'
     for attempt in range(MAX_RETRIES):
-        try:
-            r = _session.request(method, url, headers=headers, stream=stream,
-                                 allow_redirects=True, timeout=TIMEOUT)
-        except requests.RequestException as e:
-            raise CmdException(f'{url}: {e}') from e
+        r = _open(method, url, headers or {})
         if r.status_code not in (429, 503) or attempt == MAX_RETRIES - 1:
             break
         r.close()
@@ -157,7 +212,7 @@ class _RangeFile(io.RawIOBase):
         begin, data = self.span
         if begin <= start and end <= begin + len(data):
             return
-        r = _request('GET', self.url, stream=True,
+        r = _request('GET', self.url,
                      headers={'Range': f'bytes={start}-{end - 1}'})
         if r.status_code != 206:
             r.close()
@@ -202,18 +257,16 @@ def _write(path: str, data: bytes) -> None:
 
 
 def _download(url: str, path: str) -> None:
-    import requests
-    r = _request('GET', url, stream=True)
-    if r.status_code != 200:
-        r.close()
-        raise CmdException(f'{url}: HTTP {r.status_code}')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    r = _request('GET', url)
     try:
+        if r.status_code != 200:
+            raise CmdException(f'{url}: HTTP {r.status_code}')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + '.part', 'wb') as handle:
             for chunk in r.iter_content(1 << 20):
                 handle.write(chunk)
-    except requests.RequestException as e:
-        raise CmdException(f'{url}: {e}') from e
+    finally:
+        r.close()
     os.replace(path + '.part', path)
 
 
@@ -280,14 +333,13 @@ def _plan_remote_zip(url: str, size: int,
                      sizes)
 
 
-def _remote_size(r: requests.Response) -> int | None:
+def _remote_size(r: _Response) -> int | None:
     """Size of the file of a HEAD response, asking for its first byte when
     the server sends no Content-Length (Content-Range has the total)."""
     if r.headers.get('Content-Length', '').isdigit():
         return int(r.headers['Content-Length'])
     try:
-        probe = _request('GET', r.url, stream=True,
-                         headers={'Range': 'bytes=0-0'})
+        probe = _request('GET', r.url, headers={'Range': 'bytes=0-0'})
     except CmdException:
         return None
     probe.close()

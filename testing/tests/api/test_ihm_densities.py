@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import http.client
+import http.server
 import io
 import json
 import re
 import shutil
+import socket
+import sys
+import threading
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,8 +18,6 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-import requests
-from requests.structures import CaseInsensitiveDict
 
 from pymol import CmdException, cmd, ihm, test_utils
 from pymol.ihm import cif, remote
@@ -48,7 +51,9 @@ class FakeResponse:
     def __init__(self, url: str, status_code: int, content: bytes = b'',
                  headers: dict[str, str] | None = None) -> None:
         self.url, self.status_code, self.content = url, status_code, content
-        self.headers = CaseInsensitiveDict(headers or {})
+        self.headers = http.client.HTTPMessage()
+        for key, value in (headers or {}).items():
+            self.headers[key] = value
 
     def iter_content(self, chunk_size: int = 1) -> Iterator[bytes]:
         for i in range(0, len(self.content), chunk_size):
@@ -62,11 +67,12 @@ class FakeResponse:
 
 
 class BrokenResponse(FakeResponse):
-    """Fails while reading the body, like a reset connection."""
+    """Fails while reading the body, like remote._Response does when the
+    connection is reset."""
 
     @property
     def content(self) -> bytes:
-        raise requests.exceptions.ChunkedEncodingError('connection reset')
+        raise CmdException(f'{self.url}: connection reset')
 
     @content.setter
     def content(self, value: bytes) -> None:
@@ -315,14 +321,125 @@ def test_local_file_next_to_cif(tmp_path: Path) -> None:
 
 
 def test_request_retries_when_rate_limited() -> None:
-    session = Mock(request=Mock(side_effect=[
-        FakeResponse(FILE_URL, 429, headers={'Retry-After': '2'}),
+    responses = Mock(side_effect=[
+        FakeResponse(FILE_URL, 429, headers={'retry-after': '2'}),
         FakeResponse(FILE_URL, 200, b'map'),
-    ]))
-    with patch.object(remote, '_session', session), \
+    ])
+    with patch.object(remote, '_open', responses), \
             patch.object(remote.time, 'sleep') as sleep:
         assert remote._request('GET', FILE_URL).content == b'map'
     sleep.assert_called_once_with(2.0)
+
+
+class LocalSite:
+    """Files served over real HTTP on localhost, with range support.
+
+    :ivar redirects: path -> path to answer with 302
+    :ivar log: (method, path, Range header) of each request
+    :ivar sent: body bytes sent per path
+    """
+
+    def __init__(self, base: str) -> None:
+        self.base = base
+        self.files: dict[str, bytes] = {}
+        self.redirects: dict[str, str] = {}
+        self.log: list[tuple[str, str, str | None]] = []
+        self.sent: dict[str, int] = {}
+
+    def url(self, path: str) -> str:
+        return self.base + path
+
+
+@pytest.fixture
+def site() -> Iterator[LocalSite]:
+    site = LocalSite('')
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+
+        def do_HEAD(self) -> None:
+            self.serve(body=False)
+
+        def do_GET(self) -> None:
+            self.serve(body=True)
+
+        def serve(self, body: bool) -> None:
+            rng = self.headers.get('Range')
+            site.log.append((self.command, self.path, rng))
+            if self.path in site.redirects:
+                self.send_response(302)
+                self.send_header('Location', site.redirects[self.path])
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            data = site.files.get(self.path)
+            if data is None:
+                self.send_error(404)
+                return
+            if rng:
+                start, end = map(int, rng.removeprefix('bytes=').split('-'))
+                end = min(end, len(data) - 1)
+                self.send_response(206)
+                self.send_header('Content-Range',
+                                 f'bytes {start}-{end}/{len(data)}')
+                data = data[start:end + 1]
+            else:
+                self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            if body:
+                self.wfile.write(data)
+                site.sent[self.path] = site.sent.get(self.path, 0) + len(data)
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    site.base = f'http://127.0.0.1:{server.server_address[1]}'
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with patch.object(remote, 'ZENODO_API', site.url('/api/records/{}')):
+            yield site
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_fetch_over_http_without_requests(site: LocalSite,
+                                          tmp_path: Path) -> None:
+    """Real HTTP through the standard library: a redirect (like Zenodo's
+    /record/ to /records/) keeps HEAD, members come from range reads, and
+    the requests package (only a dev dependency of open-source PyMOL) is
+    not needed."""
+    archive = '/record/1000001/files/densities.zip'
+    content = '/records/1000001/files/densities.zip'
+    single = '/record/1000002/files/cluster2_B.mrc'
+    site.files = {content: _zip(), single: MRC}
+    site.redirects = {archive: content}
+    cif = tmp_path / 'ihm1.cif'
+    cif.write_text(CIF.read_text().replace(ARCHIVE_URL, site.url(archive))
+                   .replace(FILE_URL, site.url(single)))
+    with patch.dict(sys.modules, {'requests': None}):
+        names = ihm.fetch_ihm_densities(str(cif), path=str(tmp_path / 'cache'))
+    assert names == ALL_MAPS
+    assert ('HEAD', content, None) in site.log
+    assert all(rng for method, path, rng in site.log
+               if method == 'GET' and path == content)
+    assert site.sent[content] < PADDING
+
+
+def test_unreachable_server_is_reported(site: LocalSite, tmp_path: Path,
+                                        capsys: pytest.CaptureFixture[str]
+                                        ) -> None:
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        closed = f'http://127.0.0.1:{sock.getsockname()[1]}'
+    cif = tmp_path / 'ihm1.cif'
+    cif.write_text(CIF.read_text().replace('https://zenodo.org', closed))
+    with patch.dict(sys.modules, {'requests': None}), \
+            pytest.raises(CmdException, match='could not fetch'):
+        ihm.fetch_ihm_densities(str(cif), path=str(tmp_path / 'cache'))
+    assert 'not found at ' + closed in capsys.readouterr().out
 
 
 # --- fetch_ihm ---------------------------------------------------------------
