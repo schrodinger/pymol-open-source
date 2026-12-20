@@ -93,7 +93,7 @@ def testFetchAF_colors():
     cmd.reinitialize()
     code = 'P00734'
     with testing.mkdtemp() as fetch_path:
-        cmd.fetch_af(code, coloring=1 )
+        cmd.fetch_af(code, path=fetch_path, async_=0, coloring=1)
         colors = set()
         cmd.iterate(f"{code}", "colors.add(color)", space=locals())
         assert len(colors) > 1
