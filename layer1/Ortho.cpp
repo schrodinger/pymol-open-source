@@ -3220,7 +3220,10 @@ static pymol::Result<pymol::Image> OrthoMakeSizedImage(
   // Save before we change scene extents in OrthoDrawSizedTile
   auto currSceneExtent = SceneGetExtent(G);
 
-  OrthoDrawSizedTiles(G, extent, final_image);
+  {
+    SceneImageDrawScope forImage(G);
+    OrthoDrawSizedTiles(G, extent, final_image);
+  }
 
   if (saveExtent) {
     OrthoSetExtent(G, *saveExtent);

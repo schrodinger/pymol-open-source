@@ -2777,8 +2777,8 @@ int SceneLoadPNG(PyMOLGlobals * G, const char *fname, int movie_flag, int stereo
 #define SceneToggleTextShift DIP2PIXEL(4)
 #define SceneTextLeftMargin DIP2PIXEL(1)
 #ifndef _PYMOL_NOPY
-static void draw_button(int x2, int y2, int z, int w, int h, float *light, float *dark,
-                        float *inside , CGO *orthoCGO)
+static void draw_button(int x2, int y2, int z, int w, int h, const float* light,
+    const float* dark, const float* inside, CGO* orthoCGO)
 {
   if (orthoCGO){
     CGOColorv(orthoCGO, light);
@@ -2879,6 +2879,77 @@ void SceneSetNames(PyMOLGlobals * G, const std::vector<std::string> &list)
 
   OrthoDirty(G);
 }
+
+SceneImageDrawScope::SceneImageDrawScope(PyMOLGlobals* G)
+    : m_G(G)
+    , m_prev(G->Scene->DrawingForImage)
+{
+  G->Scene->DrawingForImage = true;
+  if (!m_prev && G->Scene->fullscreenButton) {
+    // the cached overlay has the close button in it
+    OrthoInvalidateDoDraw(G);
+  }
+}
+
+SceneImageDrawScope::~SceneImageDrawScope()
+{
+  CScene* I = m_G->Scene;
+  I->DrawingForImage = m_prev;
+  if (!m_prev && I->fullscreenButton) {
+    // the cached overlay and the frame left in the buffer have no close button
+    OrthoInvalidateDoDraw(m_G);
+    OrthoDirty(m_G);
+  }
+}
+
+#ifndef _PYMOL_NOPY
+/**
+ * @return true if the Qt main window is in full screen mode
+ */
+static bool SceneIsFullscreen(PyMOLGlobals* G)
+{
+  bool fullscreen = false;
+  pymol::onWindow([&fullscreen](PyObject* window) {
+    unique_PyObject_ptr result(
+        PyObject_CallMethod(window, "isFullScreen", nullptr));
+    if (result) {
+      fullscreen = PyObject_IsTrue(result.get()) == 1;
+    } else {
+      PyErr_Clear();
+    }
+  });
+  return fullscreen;
+}
+
+/**
+ * Draw a close button for leaving full screen mode in the top right corner
+ * of the scene, and remember where it is for SceneRelease.
+ */
+static void SceneDrawFullscreenButton(PyMOLGlobals* G, CGO* orthoCGO)
+{
+  CScene* I = G->Scene;
+  const int size = DIP2PIXEL(16);
+  const int left = I->rect.right - size;
+  const int bottom = I->rect.top - size;
+
+  I->fullscreenButton.emplace("X", true);
+  I->fullscreenButton->rect =
+      pymol::Rect<int>{left, I->rect.right, bottom, I->rect.top};
+
+  const float lightEdgeColor[3]{0.6F, 0.6F, 0.6F};
+  const float darkEdgeColor[3]{0.35F, 0.35F, 0.35F};
+  const float fillColor[3]{0.1F, 0.1F, 0.1F};
+  draw_button(left, bottom, 0, size, size, lightEdgeColor, darkEdgeColor,
+      fillColor, orthoCGO);
+
+  const float redTextColor[3]{1.0F, 0.1F, 0.1F};
+  TextSetColor(G, redTextColor);
+  TextSetPos2i(G, left + DIP2PIXEL(4), bottom + DIP2PIXEL(3));
+  for (char c : I->fullscreenButton->name) {
+    TextDrawChar(G, c, orthoCGO);
+  }
+}
+#endif
 
 
 /*========================================================================*/
@@ -3458,6 +3529,14 @@ void CScene::draw(CGO* orthoCGO) /* returns true if scene was drawn (using a cac
     } else {
       I->ButtonMargin = 0;
     }
+
+#ifndef _PYMOL_NOPY
+    if (!SceneIsFullscreen(G)) {
+      I->fullscreenButton.reset();
+    } else if (!I->DrawingForImage) {
+      SceneDrawFullscreenButton(G, orthoCGO);
+    }
+#endif
   }
   if(drawn)
     OrthoDrawWizardPrompt(G, orthoCGO); /* ugly hack necessitated because wizard
