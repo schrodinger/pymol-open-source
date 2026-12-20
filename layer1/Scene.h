@@ -413,4 +413,21 @@ void PyMOLImageCopy(const pymol::Image& srcImage,
 pymol::Image GLImageToPyMOLImage(
     PyMOLGlobals* G, const GLFramebufferConfig& config, const Rect2D& srcRect);
 
+/**
+ * Frames drawn while this lives are for an image (like cmd.png), not for
+ * the screen, so they leave out viewer controls such as the full screen
+ * close button. The screen is redrawn afterwards to show them again.
+ */
+class SceneImageDrawScope
+{
+  PyMOLGlobals* m_G;
+  bool m_prev;
+
+public:
+  explicit SceneImageDrawScope(PyMOLGlobals* G);
+  ~SceneImageDrawScope();
+  SceneImageDrawScope(const SceneImageDrawScope&) = delete;
+  SceneImageDrawScope& operator=(const SceneImageDrawScope&) = delete;
+};
+
 #endif

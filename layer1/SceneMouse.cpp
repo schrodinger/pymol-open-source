@@ -171,6 +171,35 @@ static int SceneClickCheckDoubleClick(
 }
 
 /**
+ * Leave full screen mode if the close button was clicked. The Qt window is
+ * toggled on its next event loop iteration, not from here (PYMOL-5233).
+ * @param button which button was released
+ * @param x Cursor X position
+ * @param y Cursor Y position
+ * @return true if the click was on the close button
+ */
+static bool SceneClickFullscreenButton(
+    PyMOLGlobals* G, int button, int x, int y)
+{
+  auto I = G->Scene;
+  if (button != P_GLUT_LEFT_BUTTON || !I->fullscreenButton ||
+      !I->fullscreenButton->rect.contains(x, y, false)) {
+    return false;
+  }
+#ifndef _PYMOL_NOPY
+  pymol::onWindow([](PyObject* window) {
+    unique_PyObject_ptr result(
+        PyObject_CallMethod(window, "_defer_full_screen", "i", 0));
+    if (!result) {
+      PyErr_Print();
+    }
+  });
+#endif
+  OrthoDirty(G);
+  return true;
+}
+
+/**
  * @param button which button pressed
  * @param x Cursor X position
  * @param Y Cursor Y position
@@ -1135,6 +1164,9 @@ void SceneRelease(Block* block, int button, int x, int y, int mod, double when)
       if (ungrab)
         OrthoUngrab(G);
     }
+  }
+  if (!release_handled) {
+    release_handled = SceneClickFullscreenButton(G, button, x, y);
   }
   if (!release_handled) {
     ObjectMolecule* obj;

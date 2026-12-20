@@ -334,6 +334,99 @@ class TestViewing(testing.PyMOLTestCase):
         cmd.stereo('swap')
         self.assertAlmostEqual(cmd.get_setting_float('stereo_shift'), -shift)
 
+    def _fullscreen_window(self):
+        '''
+        Qt main window helpers for the full screen tests.
+
+        :return: (window, widget, settle, set_fullscreen)
+        '''
+        import time
+        from pymol import gui
+        from pymol.Qt import QtWidgets
+        win = gui.get_qtwindow()
+        if win is None:
+            self.skipTest('no Qt window')
+        widget = win.pymolwidget
+        app = QtWidgets.QApplication.instance()
+
+        def settle(seconds=0.5, until=None, timeout=5.0):
+            # with `until`, wait for it (the window manager may animate)
+            # before settling for `seconds`
+            if until is not None:
+                end = time.time() + timeout
+                while not until() and time.time() < end:
+                    app.processEvents()
+                    time.sleep(0.02)
+            end = time.time() + seconds
+            while time.time() < end:
+                widget.update()
+                app.processEvents()
+                time.sleep(0.02)
+
+        def set_fullscreen(on):
+            if win.isFullScreen() != on:
+                win.toggle_fullscreen(int(on))
+            settle(1.0, until=lambda: win.isFullScreen() == on)
+
+        return win, widget, settle, set_fullscreen
+
+    @testing.requires('gui')
+    def testFullScreenCloseButton(self):
+        '''
+        Full screen hides the menu bar; a close button in the top right
+        corner of the viewport leaves full screen (PYMOL-5233).
+        '''
+        win, widget, settle, set_fullscreen = self._fullscreen_window()
+        try:
+            set_fullscreen(True)
+            self.assertTrue(win.isFullScreen())
+
+            # a click in the top right corner of the scene, in PyMOL's
+            # device pixel coordinates (origin bottom left)
+            scale = widget.devicePixelRatioF()
+            x = cmd.get_viewport()[0] - 4
+            y = int(widget.height() * scale) - 4
+            widget.pymol.button(0, 0, x, y, 0)
+            widget.pymol.button(0, 1, x, y, 0)
+            settle(1.0, until=lambda: not win.isFullScreen())
+            self.assertFalse(win.isFullScreen())
+        finally:
+            set_fullscreen(False)
+
+    @testing.requires('gui')
+    def testFullScreenCloseButtonNotInPng(self):
+        '''
+        The full screen close button is drawn on screen but left out of
+        images saved with png, with and without a size.
+        '''
+        win, widget, settle, set_fullscreen = self._fullscreen_window()
+        red = (255, 26, 26)  # color of the "X"
+
+        def screen_has_red():
+            img = widget.grabFramebuffer()
+            for x in range(max(0, img.width() - 80), img.width()):
+                for y in range(min(80, img.height())):
+                    c = img.pixelColor(x, y)
+                    if c.red() > 200 and c.green() < 80 and c.blue() < 80:
+                        return True
+            return False
+
+        cmd.set('internal_gui', 0)
+        try:
+            set_fullscreen(True)
+            self.assertTrue(win.isFullScreen())
+            self.assertTrue(screen_has_red(), 'no close button on screen')
+
+            self.assertImageHasNotColor(red, self.get_imagearray(), delta=50)
+            self.assertImageHasNotColor(red,
+                    self.get_imagearray(width=400, height=300), delta=50)
+
+            settle()
+            self.assertTrue(screen_has_red(), 'close button gone after png')
+        finally:
+            set_fullscreen(False)
+            cmd.set('internal_gui', 1)
+
     def testTurn(self):
         cmd.turn('z', 90)
         v = cmd.get_view()

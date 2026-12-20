@@ -485,7 +485,7 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
         '''
         Full screen
         '''
-        is_fullscreen = self.windowState() == Qt.WindowState.WindowFullScreen
+        is_fullscreen = self.isFullScreen()
 
         if toggle == -1:
             toggle = not is_fullscreen
@@ -504,6 +504,16 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             if self._ext_window_visible:
                 self.ext_window.show()
             self.showNormal()
+
+    def _defer_full_screen(self, toggle=-1):
+        '''
+        Toggle full screen on the next Qt event loop iteration. For the
+        viewport's close button: changing the window from inside PyMOL's
+        mouse handling can crash (PYMOL-5233).
+
+        :param toggle: -1 to toggle, 0 to leave, 1 to enter full screen
+        '''
+        QtCore.QTimer.singleShot(0, lambda: self.toggle_fullscreen(toggle))
 
     @property
     def initialdir(self):

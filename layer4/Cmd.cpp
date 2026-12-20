@@ -4873,6 +4873,7 @@ static PyObject *CmdPNG(PyObject * self, PyObject * args)
             quiet, nullptr, withOverlay);
         result = bool(filename);
       } else if(!SceneGetCopyType(G)) {
+        SceneImageDrawScope forImage(G);
         ExecutiveDrawNow(G);      /* TODO STATUS */
       }
     }
