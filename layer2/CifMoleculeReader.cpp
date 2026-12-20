@@ -1305,7 +1305,8 @@ pymol::Result<bool> read_ma_qa_metric_local(PyMOLGlobals* G,
 
   for (int i = 0; i < atInfo.size(); ++i) {
     const AtomInfoType* ai = atInfo.data() + i;
-    residue_map[ResidueKey(ai->chain, ai->temp1)].push_back(i);
+    // metrics are keyed by label_asym_id, which the reader stores in segi
+    residue_map[ResidueKey(ai->segi, ai->temp1)].push_back(i);
   }
 
   pymol::GIL_Ensure gil;

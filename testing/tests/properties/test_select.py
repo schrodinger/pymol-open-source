@@ -68,8 +68,10 @@ class TestProperties(testing.PyMOLTestCase):
         self.assertEqual(counts[1], 2)
     
     def testPlddt(self):
-        cmd.load('qa_tester.cif')
-        cmd.select('sele', 'p.plddt > 90')
-        count = cmd.count_atoms('sele')
-        self.assertEqual(count, 3844)
+        # label_asym_id (B, C) differs from auth_asym_id (A, B)
+        cmd.load(self.datafile('plddt-label-asym.cif'), 'm1')
+        self.assertEqual(cmd.count_atoms('p.plddt > 90'), 3)
+        self.assertEqual(cmd.count_atoms('p.plddt > 50 & p.plddt < 70'), 2)
+        self.assertEqual(cmd.count_atoms('p.plddt < 50'), 2)
+        self.assertEqual(cmd.count_atoms('p.plddt < 50 & chain B & resn SER'), 2)
 

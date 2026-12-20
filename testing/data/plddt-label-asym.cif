@@ -1,0 +1,44 @@
+data_plddt_label_asym
+#
+# label_asym_id differs from auth_asym_id: label B is auth A, label C is auth B
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N  . ALA B 1 1 ? 0.000 0.000 0.000 1.00 95.00 1 ALA A N  1
+ATOM 2 C CA . ALA B 1 1 ? 1.458 0.000 0.000 1.00 95.00 1 ALA A CA 1
+ATOM 3 C C  . ALA B 1 1 ? 2.009 1.420 0.000 1.00 95.00 1 ALA A C  1
+ATOM 4 N N  . GLY B 1 2 ? 3.300 1.600 0.000 1.00 60.00 2 GLY A N  1
+ATOM 5 C CA . GLY B 1 2 ? 3.900 2.900 0.000 1.00 60.00 2 GLY A CA 1
+ATOM 6 N N  . SER C 2 1 ? 9.000 0.000 0.000 1.00 40.00 1 SER B N  1
+ATOM 7 C CA . SER C 2 1 ? 10.45 0.000 0.000 1.00 40.00 1 SER B CA 1
+#
+loop_
+_ma_qa_metric_local.ordinal_id
+_ma_qa_metric_local.model_id
+_ma_qa_metric_local.label_asym_id
+_ma_qa_metric_local.label_seq_id
+_ma_qa_metric_local.label_comp_id
+_ma_qa_metric_local.metric_id
+_ma_qa_metric_local.metric_value
+1 1 B 1 ALA 2 95.00
+2 1 B 2 GLY 2 60.00
+3 1 C 1 SER 2 40.00
+#
