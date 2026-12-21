@@ -2253,14 +2253,15 @@ static void update_default_framebuffer(PyMOLGlobals* G)
   }
   GLint buf = 0;
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &buf);
-  if (!buf || static_cast<std::uint32_t>(buf) == backbuffer.framebuffer) {
+  const auto fbo = static_cast<std::uint32_t>(buf);
+  if (!fbo || fbo == backbuffer.framebuffer) {
     return;
   }
   auto& topLevel = G->ShaderMgr->topLevelConfig;
   if (topLevel.framebuffer == backbuffer.framebuffer) {
-    topLevel.framebuffer = buf;
+    topLevel.framebuffer = fbo;
   }
-  backbuffer.framebuffer = buf;
+  backbuffer.framebuffer = fbo;
 }
 #endif
 
