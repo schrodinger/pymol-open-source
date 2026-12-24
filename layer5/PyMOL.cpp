@@ -2239,6 +2239,30 @@ static void check_gl_stereo_capable(PyMOLGlobals * G)
   G->ShaderMgr->defaultBackbuffer.framebuffer = buf;
   G->ShaderMgr->topLevelConfig = G->ShaderMgr->defaultBackbuffer;
 }
+
+/**
+ * @brief Re-reads the host's framebuffer object (e.g. QOpenGLWidget's) before
+ * each draw. It is recreated on resize, and drivers that don't reuse GL names
+ * (Mesa < 25.2) give it a new one (PYMOL-5390).
+ */
+static void update_default_framebuffer(PyMOLGlobals* G)
+{
+  auto& backbuffer = G->ShaderMgr->defaultBackbuffer;
+  if (!backbuffer.framebuffer) {
+    return; // window-system framebuffer
+  }
+  GLint buf = 0;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &buf);
+  const auto fbo = static_cast<std::uint32_t>(buf);
+  if (!fbo || fbo == backbuffer.framebuffer) {
+    return;
+  }
+  auto& topLevel = G->ShaderMgr->topLevelConfig;
+  if (topLevel.framebuffer == backbuffer.framebuffer) {
+    topLevel.framebuffer = fbo;
+  }
+  backbuffer.framebuffer = fbo;
+}
 #endif
 
 void PyMOL_DrawWithoutLock(CPyMOL * I)
@@ -2277,6 +2301,12 @@ void PyMOL_DrawWithoutLock(CPyMOL * I)
   }
 
   PyMOLGlobals * G = I->G;
+#ifndef PURE_OPENGL_ES_2
+  if (G->HaveGUI) {
+    update_default_framebuffer(G);
+  }
+#endif
+
   if(I->ModalDraw) {
     if(G->HaveGUI) {
       PyMOL_PushValidContext(I);
