@@ -2057,6 +2057,9 @@ pymol::vla<char> MoleculeExporterGetStr(PyMOLGlobals * G,
     exporter.reset(new MoleculeExporterMAE);
   } else if (strcmp(format, "mmtf") == 0) {
 #ifndef _PYMOL_NO_MSGPACKC
+    PRINTFB(G, FB_ObjectMolecule, FB_Warnings)
+      " Warning: MMTF export is deprecated and will be removed,"
+      " use BinaryCIF (bcif) instead.\n" ENDFB(G);
     exporter.reset(new MoleculeExporterMMTF);
 #else
     PRINTFB(G, FB_ObjectMolecule, FB_Errors)

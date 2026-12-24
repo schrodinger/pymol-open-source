@@ -533,3 +533,11 @@ def test_save_writes_through_symlink(tmp_path):
     cmd.save(str(link))
     assert link.is_symlink()
     assert target.stat().st_size > 0
+
+
+@pytest.mark.parametrize('format, deprecated', [('mmtf', True), ('bcif', False)])
+def test_mmtf_export_is_deprecated(format, deprecated, capfd):
+    cmd.fragment('gly')
+    capfd.readouterr()
+    assert cmd.get_bytes(format)
+    assert ('MMTF export is deprecated' in capfd.readouterr().out) == deprecated
