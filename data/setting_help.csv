@@ -722,7 +722,7 @@ label fonts 5-15: are scalable vector fonts.  Font 15 includes greek characters 
 "single_image","controls whether or not PyMOL can can assume that each molecular state corresponds to only one single movie image.  This setting can enable optimized rendering of still frames with certain types of molecular movies, but it is not generally applicable.","boolean","off","0"
 "slice_dynamic_grid","controls whether or not sampling grid is adjusted based on proximity to the camera.","boolean","off","1"
 "slice_dynamic_grid_resolution","controls how finely the grid is sampled (in screen pixels).","float","3.0","1"
-"slice_grid","controls the space of the static sampling grid.","float","0.3","1"
+"slice_grid","controls the space of the static sampling grid. Slices of very large maps use a coarser grid to limit memory use.","float","0.3","1"
 "slice_height_map","enables or disables the height map display.","boolean","off","1"
 "slice_height_scale","is the scaling factor for the height map.","float","1.0","1"
 "slice_track_camera","controls whether or not the grid is maintained in a plane perpendicular to the camera and passing through the origin of rotation.","boolean","on","1"

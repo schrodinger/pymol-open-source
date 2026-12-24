@@ -146,7 +146,7 @@ int MapSetupExpressXY(MapType* I, int n_vert, int negative_start)
   int d, e, i;
   unsigned int mapSize;
   int dim2;
-  int n_alloc = n_vert * 15; /* emprical est. */
+  auto n_alloc = std::size_t(n_vert) * 15; /* emprical est. */
   int ok = true;
 
   PRINTFD(G, FB_Map)
@@ -225,7 +225,7 @@ int MapSetupExpressXYVert(
   int j, k, dim2;
   float* v;
   int *eBase, *hBase;
-  int n_alloc = n_vert * 15; /* emprical est. */
+  auto n_alloc = std::size_t(n_vert) * 15; /* emprical est. */
   int ok = true;
 
   PRINTFD(G, FB_Map)
@@ -323,7 +323,7 @@ int MapSetupExpressPerp(MapType* I, const float* vert, float front,
 
   unsigned int mapSize;
   int st;
-  int n_alloc = nVertHint * 15; /* emprical est. */
+  auto n_alloc = std::size_t(nVertHint) * 15; /* emprical est. */
   int ok = true;
 
   int iMin0 = I->iMin[0];
