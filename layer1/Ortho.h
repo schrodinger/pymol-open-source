@@ -26,6 +26,7 @@ Z* -------------------------------------------------------------------
 #define cOrthoLineHeight DIP2PIXEL(12)
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -190,4 +191,4 @@ Rect2D OrthoGetRect(PyMOLGlobals* G);
  */
 pymol::Result<bool> OrthoDeferImage(PyMOLGlobals* G, Extent2D extent,
     const char* filename, int antialias, float dpi, int format, int quiet,
-    pymol::Image* out_img, bool with_overlay);
+    std::shared_ptr<pymol::Image> out_img, bool with_overlay);
