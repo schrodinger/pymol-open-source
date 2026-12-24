@@ -100,3 +100,21 @@ def test_pdbe_lookups_extended_id():
         assert file_dialogs._get_chains('pdb_00001oby') == ['A', 'B']
 
     assert [u.rsplit('/', 1)[1] for u in urls] == ['pdb_00001oby'] * 2
+
+
+def test_save_molecule_offers_bcif():
+    parent = mock.Mock(initialdir='')
+    parent.cmd.get_names.return_value = []
+    parent.cmd.get_object_list.return_value = []
+    parent.cmd.count_states.return_value = 1
+    parent.cmd.multifilenamegen.return_value = [('m.cif', 'all', -1)]
+    form = parent.load_form.return_value
+    form.input_state.currentText.return_value = '-1 (current)'
+
+    file_dialogs.file_save(parent)
+    run = form.button_ok.clicked.connect.call_args[0][0]
+    with mock.patch.object(file_dialogs, 'getSaveFileNameWithExt',
+                           return_value='') as get_name:
+        run()
+
+    assert 'BinaryCIF (*.bcif)' in get_name.call_args[1]['filter'].split(';;')
