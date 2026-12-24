@@ -1,3 +1,4 @@
+import gzip
 import os
 import pymol
 import pymol.importing as importing
@@ -232,6 +233,70 @@ def _multifetch_calls(code: str, name: str = '',
 def test_multifetch_code_and_name(code, file_type, expected):
     cmd.set('fetch_type_default', 'cif')
     assert _multifetch_calls(code, file_type=file_type) == [expected]
+
+
+@pytest.mark.parametrize('code, file_type, default, expected', [
+    ('1oby', 'mmtf', 'cif', ('pdb_00001oby', '1oby', 'bcif')),
+    ('1obyA', 'mmtf', 'cif', ('pdb_00001oby', '1obyA', 'bcif')),
+    ('1oby', '', 'mmtf', ('pdb_00001oby', '1oby', 'bcif')),
+])
+def test_multifetch_mmtf_redirects_to_bcif(code, file_type, default, expected,
+                                           capsys):
+    cmd.set('fetch_type_default', default)
+    assert _multifetch_calls(code, file_type=file_type) == [expected]
+    assert 'RCSB no longer serves MMTF' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('code, expected', [
+    ('emd_3489', ('3489', 'emd_3489', 'emd')),
+    ('CID_2244', ('2244', 'CID_2244', 'cid')),
+    ('ATP', ('ATP', 'ATP', 'cc')),
+])
+def test_multifetch_mmtf_default_keeps_other_types(code, expected, capsys):
+    cmd.set('fetch_type_default', 'mmtf')
+    assert _multifetch_calls(code) == [expected]
+    assert 'MMTF' not in capsys.readouterr().out
+
+
+@pytest.fixture
+def bcif_115d_urls():
+    """Serve 115d as BCIF for every download, yields the requested URLs."""
+    contents = gzip.decompress(
+        Path(test_utils.datafile('115d.bcif.gz')).read_bytes())
+    urls = []
+    file_read = cmd.file_read
+
+    def fake_file_read(url):
+        if '://' not in url:
+            return file_read(url)
+        urls.append(url)
+        return contents
+
+    with patch.object(cmd, 'file_read', fake_file_read):
+        yield urls
+
+
+@pytest.mark.parametrize('code, assembly, chains, states', [
+    ('115d', '', ['A', 'B'], 1),
+    ('115dB', '', ['B'], 1),
+    ('115d', '1', ['A', 'B'], 1),
+])
+def test_fetch_mmtf_loads_bcif(bcif_115d_urls, code, assembly, chains, states,
+                               tmp_path, capsys):
+    cmd.set('assembly', assembly)
+    cmd.fetch(code, type='mmtf', path=str(tmp_path))
+    assert bcif_115d_urls == ['https://models.rcsb.org/115d.bcif.gz']
+    assert os.listdir(tmp_path) == ['115d.bcif']
+    assert cmd.get_names() == [code]
+    assert cmd.get_chains(code) == chains
+    assert cmd.count_states(code) == states
+    assert 'fetching BCIF instead' in capsys.readouterr().out
+
+
+def test_fetch_bcif_loads_when_path_is_unwritable(bcif_115d_urls, tmp_path):
+    importing._fetch('pdb_0000115d', 'obj', 0, 1, -1, -2, -1, 'bcif',
+                     str(tmp_path / 'missing'), None, 1, cmd)
+    assert cmd.count_atoms('obj') == 407
 
 
 def test_multifetch_user_name_and_multiple_codes():
