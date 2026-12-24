@@ -501,6 +501,34 @@ def test_save_failure_keeps_existing_file(ext, tmp_path, monkeypatch):
     assert os.listdir(tmp_path) == [f"model.{ext}"]
 
 
+@pytest.mark.parametrize("zipped", ["gz", "bz2"])
+@pytest.mark.parametrize("ext, format", [
+    ("mmod", "mmod"),
+    ("mmd", "mmod"),
+    ("pkl", "pkl"),
+    ("pkla", "pkla"),
+    ("png", "png"),
+    ("gltf", "gltf"),
+])
+def test_save_rejects_unsupported_compression(ext, format, zipped, tmp_path):
+    """Formats which write the file themselves can't be compressed"""
+    cmd.fragment("ala")
+    with pytest.raises(pymol.CmdException,
+                       match=f"{zipped} not supported for {format}$"):
+        cmd.save(str(tmp_path / f"model.{ext}.{zipped}"), "ala")
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("zipped, magic", [("gz", b"\x1f\x8b"), ("bz2", b"BZh")])
+def test_save_compresses_supported_format(zipped, magic, tmp_path):
+    filename = tmp_path / f"model.pdb.{zipped}"
+    cmd.fragment("ala")
+    cmd.save(str(filename), "ala")
+    assert filename.read_bytes().startswith(magic)
+    cmd.load(str(filename), "reloaded")
+    assert cmd.count_atoms("reloaded") == cmd.count_atoms("ala")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_save_keeps_file_mode(tmp_path):
     filename = str(tmp_path / "model.pdb")

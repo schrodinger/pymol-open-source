@@ -933,6 +933,9 @@ SEE ALSO
                 elif n in kw_all:
                     kw[n] = kw_all[n]
 
+            if zipped and 'filename' in sig.parameters:
+                raise pymol.CmdException(zipped + ' not supported for ' + format)
+
             contents = func(**kw)
 
             if 'filename' in sig.parameters:
@@ -940,6 +943,8 @@ SEE ALSO
                 return contents
 
         elif format in func_type4:
+            if zipped:
+                raise pymol.CmdException(zipped + ' not supported for ' + format)
             func_type4[format](_self.get_model(selection, state, ref, ref_state), filename)
             r = DEFAULT_SUCCESS
         else:
