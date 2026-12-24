@@ -253,7 +253,7 @@ SEE ALSO
 def mass_align(target,enabled_only=0,max_gap=50,_self=cmd):
     cmd=_self
     list = cmd.get_names("public_objects",int(enabled_only))
-    [x for x in list if cmd.get_type(x)!="object:molecule"]
+    list = [x for x in list if cmd.get_type(x) == "object:molecule"]
     if enabled_only:
         aln_object = 'aln_enabled_to'+target
     else:

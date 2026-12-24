@@ -48,9 +48,26 @@ class TestUtil(testing.PyMOLTestCase):
         pymol.util.get_sasa
         self.skipTest("TODO")
 
-    def test_mass_align(self):
-        pymol.util.mass_align
-        self.skipTest("TODO")
+    @testing.foreach(0, 1)
+    def test_mass_align(self, enabled_only):
+        cmd.load(self.datafile('1rx1.pdb'), 'p1')
+        cmd.create('p2', 'p1')
+        cmd.create('p3', 'p1')
+        cmd.translate([10, 0, 0], 'p2', camera=0)
+        cmd.translate([10, 0, 0], 'p3', camera=0)
+        cmd.disable('p3')
+
+        # non-molecular objects must be ignored (maps are disabled by default)
+        cmd.load(self.datafile('h2o-elf.cube'), 'mp')
+        cmd.enable('mp')
+        self.assertEqual(cmd.get_type('mp'), 'object:map')
+        self.assertIn('mp', cmd.get_names('public_objects', enabled_only))
+
+        pymol.util.mass_align('p1', enabled_only)
+
+        self.assertAlmostEqual(cmd.rms_cur('p2', 'p1', matchmaker=4), 0.0, delta=1e-2)
+        self.assertAlmostEqual(cmd.rms_cur('p3', 'p1', matchmaker=4),
+                               10.0 if enabled_only else 0.0, delta=1e-2)
 
     def test_sum_formal_charges(self):
         pymol.util.sum_formal_charges
