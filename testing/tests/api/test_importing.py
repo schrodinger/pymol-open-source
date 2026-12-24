@@ -1,4 +1,6 @@
 import gzip
+import io
+import json
 import os
 import pymol
 import pymol.importing as importing
@@ -85,6 +87,127 @@ def testFetchAF_invalidCode():
     cmd.reinitialize()
     cmd.fetch_af('INVALID_CODE', async_=0)
     assert cmd.get_names() == []
+
+AF_CODE = 'P00533'
+AF_API_URL = 'https://alphafold.ebi.ac.uk/api/prediction/'
+
+
+@pytest.fixture
+def af_server():
+    """Serve AlphaFold API requests from memory, yield the requested URLs."""
+    cif = Path(test_utils.datafile('1rna.cif')).read_bytes()
+    pdb = Path(test_utils.datafile('1oky-frag.pdb')).read_bytes()
+    entry = {'cifUrl': 'https://af.test/model.cif',
+             'pdbUrl': 'https://af.test/model.pdb'}
+    responses = {entry['cifUrl']: cif, entry['pdbUrl']: pdb}
+    urls = []
+    file_read = cmd.file_read
+
+    def fake_file_read(finfo, *args, **kwargs):
+        if '://' not in str(finfo):
+            return file_read(finfo, *args, **kwargs)
+        urls.append(finfo)
+        if finfo.startswith(AF_API_URL):
+            return json.dumps([entry]).encode()
+        return responses[finfo]
+
+    cmd.reinitialize()
+    with patch.object(cmd, 'file_read', fake_file_read):
+        yield urls
+
+
+def _fetch_af_offline(code, path, **kwargs):
+    return cmd.fetch_af(code, path=str(path), async_=0, coloring=0, pae=0,
+                        **kwargs)
+
+
+@pytest.mark.parametrize('file', [None, '', 1, '1', 'auto'])
+def test_fetch_af_default_file(af_server, tmp_path, file):
+    _fetch_af_offline(AF_CODE, tmp_path, file=file)
+    assert cmd.count_atoms(AF_CODE) == 673
+    assert os.listdir(tmp_path) == [f'{AF_CODE}_af.cif']
+    assert len(af_server) == 2
+
+    # second call finds the file in path
+    cmd.delete('*')
+    _fetch_af_offline(AF_CODE, tmp_path, file=file)
+    assert cmd.count_atoms(AF_CODE) == 673
+    assert len(af_server) == 2
+
+
+# The format comes from the download, not from the file name
+@pytest.mark.parametrize('filename, file_type, datafile', [
+    ('my.cif', '', '1rna.cif'),
+    ('my.pdb', 'pdb', '1oky-frag.pdb'),
+    ('noextension', '', '1rna.cif'),
+    ('my.pdb', 'cif', '1rna.cif'),
+])
+def test_fetch_af_new_file(af_server, tmp_path, filename, file_type, datafile):
+    path = tmp_path / 'fetch_path'
+    path.mkdir()
+    file = tmp_path / filename
+    _fetch_af_offline(AF_CODE, path, file=str(file), type=file_type)
+    contents = Path(test_utils.datafile(datafile)).read_bytes()
+    assert file.read_bytes() == contents
+    assert os.listdir(path) == []
+    assert cmd.get_names() == [AF_CODE]
+    cmd.load(test_utils.datafile(datafile), 'ref')
+    assert cmd.count_atoms(AF_CODE) == cmd.count_atoms('ref') > 0
+
+
+def test_fetch_af_new_file_ignores_cache(af_server, tmp_path):
+    cached = tmp_path / f'{AF_CODE}_af.cif'
+    shutil.copy(test_utils.datafile('1bna.cif'), cached)
+    file = tmp_path / 'my.cif'
+    _fetch_af_offline(AF_CODE, tmp_path, file=str(file))
+    assert file.exists()
+    assert cmd.count_atoms(AF_CODE) == 673
+
+
+def test_fetch_af_existing_file(af_server, tmp_path):
+    file = tmp_path / 'my.cif'
+    shutil.copy(test_utils.datafile('1rna.cif'), file)
+    _fetch_af_offline(AF_CODE, tmp_path, file=str(file))
+    assert af_server == []
+    assert cmd.get_names() == [AF_CODE]
+    assert cmd.count_atoms(AF_CODE) == 673
+    assert os.listdir(tmp_path) == ['my.cif']
+
+
+def test_fetch_af_open_handle(af_server, tmp_path):
+    handle = io.BytesIO()
+    r = _fetch_af_offline(AF_CODE, tmp_path, file=handle)
+    assert not cmd.is_error(r)
+    expected = Path(test_utils.datafile('1rna.cif')).read_bytes()
+    assert handle.getvalue() == expected
+    assert cmd.get_names() == []
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize('use_handle', [False, True])
+def test_fetch_af_file_no_prediction(tmp_path, use_handle):
+    cmd.reinitialize()
+    handle = io.BytesIO()
+    file = handle if use_handle else str(tmp_path / 'my.cif')
+    with patch.object(cmd, 'file_read', lambda url: b'[]'):
+        r = _fetch_af_offline(AF_CODE, tmp_path, file=file)
+    assert cmd.is_error(r)
+    assert handle.getvalue() == b''
+    assert os.listdir(tmp_path) == []
+    assert cmd.get_names() == []
+
+
+def test_fetch_af_multiple_codes_with_file(af_server, tmp_path):
+    codes = 'P00734 P00533'
+    file = tmp_path / 'my.cif'
+    with pytest.raises(pymol.CmdException, match='single code'):
+        _fetch_af_offline(codes, tmp_path, file=str(file))
+    assert af_server == []
+    assert os.listdir(tmp_path) == []
+
+    _fetch_af_offline(codes, tmp_path, file='auto')
+    assert cmd.get_names() == codes.split()
+
 
 @testing.requires('network')
 def testFetchAF_multipleCodes():

@@ -1546,13 +1546,24 @@ NOTES
         else:
             return colorprinting.error ('Invalid type requested')   
         
-        # check if feature needs to be fetched or if it is already saved to computer
-        file = path_has_any_file(path, type_preferences, code)
+        fobj = None
+        new_file = None
+        load_format = ''
+
+        if not file or file in (1, '1', 'auto'):
+            # check if feature needs to be fetched or if it is already saved to computer
+            file = path_has_any_file(path, type_preferences, code)
+        elif not is_string(file):
+            fobj = file
+            file = ''
+        elif not os.path.exists(file):
+            new_file = file
+            file = ''
         
         # file types fetched from AF will be in the following preference order mmcif > bcif > pdb
         # bioType is the string representation of the type
 
-        contents = None
+        localMol = None
 
         if file == '':
             url = f"https://alphafold.ebi.ac.uk/api/prediction/{code}"
@@ -1578,9 +1589,10 @@ NOTES
                         try:
                             localMol = _self.file_read(url_to_fetch)
 
-                            file = os.path.join(path, f'{code}_af.{current_file_extension}')
+                            file = new_file or os.path.join(path, f'{code}_af.{current_file_extension}')
                             local_mol_obtained = True
                             type = curr_type
+                            load_format = curr_type
                             break 
                         except pymol.CmdException as err:
                             colorprinting.warning(f'{curr_type} file could not be retrieved: {err}')
@@ -1593,10 +1605,18 @@ NOTES
                     colorprinting.error('Unable to open any file types from AlphaFold API.')
                     return DEFAULT_ERROR
 
+            if fobj is not None:
+                if localMol is None:
+                    colorprinting.error(f' Error-fetch_af: no prediction found for {code}')
+                    return DEFAULT_ERROR
+                fobj.write(localMol)
+                fobj.flush()
+                return DEFAULT_SUCCESS
+
             #write file to path
             try:
-                with open(file, 'wb') as fobj:
-                    fobj.write(localMol)
+                with open(file, 'wb') as out:
+                    out.write(localMol)
             except IOError as e:
                 colorprinting.warning(f'Warning: Cannot write to "{file}": {e}')
 
@@ -1605,7 +1625,7 @@ NOTES
             discrete = -1 
             multiplex = -2
 
-            r = _self.load(file, name, state, '',
+            r = _self.load(file, name, state, load_format,
                     finish, discrete, quiet, multiplex, zoom)
             if (coloring == 1):
                 _alphafold_color(name)
@@ -1638,6 +1658,10 @@ NOTES
         r = DEFAULT_SUCCESS
         code_list = code.split()
         name = name.strip()
+
+        if (len(code_list) > 1 and file and is_string(file) and
+                file not in ('1', 'auto')):
+            raise pymol.CmdException('file can only be given for a single code')
 
         all_type = type
         for obj_code in code_list:
@@ -1678,7 +1702,11 @@ ARGUMENTS
     type = str: fofc, 2fofc, pdb, pdb1, ... 
     async_ = int {0/1}: download in the background and do not block the PyMOL command line 
     path = str: fetch_path 
-    file = str or file: file name or open file handle.  
+    file = str or file: file name or open file handle. An existing file is loaded
+        without downloading, otherwise the download is saved to that name. With a
+        file handle, the download is written to it and nothing is loaded. A file
+        name can only be given for a single code. {default: look up or save
+        <code>_af.<type> in path}
     quiet = int {default = -1}: suppress chatter (default is yes)
     coloring = int {default = 1} color according to plddt
     pae = int {default = 1}: loads PAE data as a map if set to 1, does not load PAE data if set to 0.
