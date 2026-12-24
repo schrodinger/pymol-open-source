@@ -3235,8 +3235,8 @@ static pymol::Result<pymol::Image> OrthoMakeSizedImage(
 }
 
 pymol::Result<bool> OrthoDeferImage(PyMOLGlobals* G, Extent2D extent, const char* filename,
-    int antialias, float dpi, int format, int quiet, pymol::Image* out_img,
-    bool with_overlay)
+    int antialias, float dpi, int format, int quiet,
+    std::shared_ptr<pymol::Image> out_img, bool with_overlay)
 {
   std::string filename_str = filename ? filename : "";
   std::function<void()> deferred = [=]() {

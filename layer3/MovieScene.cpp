@@ -47,13 +47,29 @@ png_outbuf_t MovieSceneGetThumbnail(PyMOLGlobals* G, pymol::zstring_view name)
   auto scenes = G->scenes + cMovieSceneStackDefault;
   auto it = scenes->dict.find(name.c_str());
 
-  if (it == scenes->dict.end()) {
+  if (it == scenes->dict.end() || !it->second.thumbnail) {
     return {};
   }
 
-  png_outbuf_t out_buf = it->second.thumbnail.getVecData();
+  return it->second.thumbnail->getVecData();
+}
 
-  return out_buf;
+/**
+ * Render a thumbnail of the current scene, or defer that until there is a valid
+ * OpenGL context.
+ *
+ * @return New image, will be populated by the time rendering is done
+ */
+static std::shared_ptr<pymol::Image> MovieSceneMakeThumbnail(PyMOLGlobals* G)
+{
+  auto thumbnail = std::make_shared<pymol::Image>(
+      MovieScene::THUMBNAIL_WIDTH, MovieScene::THUMBNAIL_HEIGHT);
+  SceneUpdate(G, false); // Make sure scene is on screen
+  Extent2D extent{static_cast<std::uint32_t>(thumbnail->getWidth()),
+      static_cast<std::uint32_t>(thumbnail->getHeight())};
+  SceneDeferImage(G, extent, nullptr, 0, -1, 0, 1, thumbnail);
+  SceneInvalidate(G); // Used to refresh the screen
+  return thumbnail;
 }
 
 /**
@@ -223,13 +239,7 @@ pymol::Result<> MovieSceneStore(PyMOLGlobals * G, const char * name,
 
   // thumbnail
   if (store_thumbnail) {
-    auto& thumbnailImage = scene.thumbnail;
-    thumbnailImage.resize(MovieScene::THUMBNAIL_WIDTH, MovieScene::THUMBNAIL_HEIGHT);
-    SceneUpdate(G, false); // Make sure scene is on screen
-    Extent2D extent{static_cast<std::uint32_t>(thumbnailImage.getWidth()),
-        static_cast<std::uint32_t>(thumbnailImage.getHeight())};
-    SceneDeferImage(G, extent, nullptr, 0, -1, 0, 1, &thumbnailImage);
-    SceneInvalidate(G); // Used to refresh the screen
+    scene.thumbnail = MovieSceneMakeThumbnail(G);
   }
 
   // atomdata
@@ -301,15 +311,7 @@ pymol::Result<MovieScene> MovieSceneStoreNoStore(PyMOLGlobals* G,
 
   // thumbnail
   if (store_thumbnail) {
-    // Preserve event by just resizing the thumbnail
-    auto& thumbnailImage = scene.thumbnail;
-    thumbnailImage.resize(
-        MovieScene::THUMBNAIL_WIDTH, MovieScene::THUMBNAIL_HEIGHT);
-    SceneUpdate(G, false); // Make sure scene is on screen
-    Extent2D extent{static_cast<std::uint32_t>(thumbnailImage.getWidth()),
-        static_cast<std::uint32_t>(thumbnailImage.getHeight())};
-    SceneDeferImage(G, extent, nullptr, 0, -1, 0, 1, &thumbnailImage);
-    SceneInvalidate(G); // Used to refresh the screen
+    scene.thumbnail = MovieSceneMakeThumbnail(G);
   }
 
   // atomdata

@@ -4001,19 +4001,26 @@ static void SceneImage(PyMOLGlobals* G, const Extent2D& extent, int antialias,
 
 bool SceneDeferImage(PyMOLGlobals* G, const Extent2D& extent,
     const char* filename, int antialias, float dpi, int format, int quiet,
-    pymol::Image* out_img)
+    std::shared_ptr<pymol::Image> out_img)
 {
   std::string filenameStr = filename ? filename : "";
-  std::function<void()> deferred = [=]() {
-    SceneImage(G, extent, antialias, dpi, format, quiet, out_img, filenameStr);
-  };
 
   if (G->ValidContext) {
-    deferred();
+    SceneImage(
+        G, extent, antialias, dpi, format, quiet, out_img.get(), filenameStr);
     return false;
   }
 
-  OrthoDefer(G, std::move(deferred));
+  const bool has_out_img = out_img != nullptr;
+  std::weak_ptr<pymol::Image> weak_img = out_img;
+  OrthoDefer(G, [=]() {
+    auto img = weak_img.lock();
+    if (has_out_img && !img) {
+      return; // nobody is interested in the image anymore
+    }
+    SceneImage(
+        G, extent, antialias, dpi, format, quiet, img.get(), filenameStr);
+  });
   return true;
 }
 
