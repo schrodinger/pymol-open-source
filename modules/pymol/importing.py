@@ -912,8 +912,8 @@ DESCRIPTION
 
 EXAMPLE
 
-    contents = open('example.mmtf', 'rb').read()
-    cmd.load_raw(contents, 'mmtf')
+    contents = open('example.bcif', 'rb').read()
+    cmd.load_raw(contents, 'bcif')
         '''
         if multiplex is None:
             multiplex=-2
@@ -1132,7 +1132,6 @@ PYMOL API
     # {code} is the legacy PDB ID (1abc) where one exists, {pdb_id} the
     # extended ID (pdb_00001abc) and {mid} the directory hash (ab)
     hostPaths = {
-        "mmtf" : "https://mmtf.rcsb.org/v1.0/full/{code}.mmtf.gz",
         "bio"  : [
             "https://files.rcsb.org/download/{code}.{type}.gz",
             "/data/biounit/coordinates/divided/{mid}/{code}.{type}.gz",
@@ -1198,8 +1197,6 @@ PYMOL API
         elif type == 'cif':
             pass
         elif type == 'bcif':
-            pass
-        elif type == 'mmtf':
             pass
         elif type == 'cc':
             nameFmt = '{code}.cif'
@@ -1277,8 +1274,8 @@ PYMOL API
         elif contents and bioType in ('cif', 'cc'):
             r = _self.load_raw(contents, 'cif', name, state,
                     finish, discrete, quiet, multiplex, zoom)
-        elif contents and bioType in ('mmtf',):
-            r = _self.load_raw(contents, 'mmtf', name, state,
+        elif contents and bioType == 'bcif':
+            r = _self.load_raw(contents, 'bcif', name, state,
                     finish, discrete, quiet, multiplex, zoom)
 
         if not _self.is_error(r):
@@ -1291,7 +1288,7 @@ PYMOL API
     EXTENDED_PDB_LENGTH = 8
 
     # fetch types that take a PDB ID; only the first group takes a chain suffix
-    PDB_CHAIN_TYPES = ('pdb', 'cif', 'mmtf', 'bcif')
+    PDB_CHAIN_TYPES = ('pdb', 'cif', 'bcif')
     PDB_ID_TYPES = PDB_CHAIN_TYPES + ('fofc', '2fofc')
 
     # RCSB computed structure model (CSM) prefixes, only served as BCIF
@@ -1328,7 +1325,8 @@ PYMOL API
         """
         :param code: database code(s) to retrieve, space separated
         :param name: object name, derived from the code if empty
-        :param file_type: pdb, cif, bcif, mmtf, pdbN, fofc, 2fofc, emd, cid, sid, cc
+        :param file_type: pdb, cif, bcif, mmtf (fetched as bcif), pdbN, fofc,
+            2fofc, emd, cid, sid, cc
         :return: last loaded object name, or an error code
         """
 
@@ -1363,6 +1361,11 @@ PYMOL API
                     obj_name = obj_code
                 obj_type = obj_code[:3].lower()
                 obj_code = obj_code[4:]
+
+            if obj_type == 'mmtf':
+                colorprinting.warning(" Warning: RCSB no longer serves MMTF,"
+                        " fetching BCIF instead")
+                obj_type = 'bcif'
 
             default_name = obj_code
             chain = None

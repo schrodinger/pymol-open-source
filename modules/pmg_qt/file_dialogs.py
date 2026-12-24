@@ -672,6 +672,7 @@ def file_save(parent):
 
     formats = [
         'PDBx/mmCIF (*.cif *.cif.gz)',
+        'BinaryCIF (*.bcif)',
         'PDB (*.pdb *.pdb.gz)',
         'PQR (*.pqr)',
         'MOL2 (*.mol2)',
