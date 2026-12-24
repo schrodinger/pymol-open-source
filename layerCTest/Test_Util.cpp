@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 
 #include "Test.h"
@@ -75,4 +76,21 @@ TEST_CASE("StartsWith", "[Util]")
 
   std::string str3 = "_Fello";
   REQUIRE(!pymol::starts_with(str2, "F"));
+}
+
+TEST_CASE("UtilGetSecondsEpoch ticks finer than a millisecond", "[Util]")
+{
+  // Roving with roving_delay 0 waits for the clock to move past its last
+  // update. A millisecond clock (Windows _ftime64) can stall it for a whole
+  // tick. Take the smallest of several steps, in case a trial is preempted.
+  double smallestStep = 1.0;
+  for (int trial = 0; trial < 20; ++trial) {
+    const double start = UtilGetSecondsEpoch();
+    double now = start;
+    while (now == start) {
+      now = UtilGetSecondsEpoch();
+    }
+    smallestStep = std::min(smallestStep, now - start);
+  }
+  CHECK(smallestStep < 0.5e-3);
 }

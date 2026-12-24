@@ -31,6 +31,7 @@ Z* -------------------------------------------------------------------
 #include "Camera.h"
 #include "Spatial.h"
 #include<list>
+#include<optional>
 #include<vector>
 
 #include <glm/mat4x4.hpp>
@@ -143,6 +144,11 @@ class CScene : public Block {
   OrthoLineType ReorderLog{};
   ScrollBar m_ScrollBar;
   std::vector<SceneElem> SceneVec;
+
+  /// Close button drawn in full screen mode, empty otherwise
+  std::optional<SceneElem> fullscreenButton;
+  /// Drawing a frame for an image, see SceneImageDrawScope
+  bool DrawingForImage{};
   CGO *AlphaCGO { nullptr };
 
   std::vector<int> m_slots;
@@ -178,6 +184,7 @@ class CScene : public Block {
 
   virtual int click(int button, int x, int y, int mod) override;
   virtual int release(int button, int x, int y, int mod) override;
+  virtual int mouseMove(int x, int y, int mod) override;
   virtual int drag(int x, int y, int mod) override;
   virtual void draw(CGO* orthoCGO) override;
   virtual void reshape(int width, int height) override;

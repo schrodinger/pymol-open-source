@@ -64,8 +64,16 @@ constexpr unsigned VERTEX_PICKCOLOR_SIZE = VERTEX_PICKCOLOR_RGBA_SIZE + //
 constexpr unsigned VERTEX_ACCESSIBILITY_SIZE = 1;
 
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <cfloat>
+#include <cstdint>
 #include <iostream>
+
+#include <glm/common.hpp>
+#include <glm/exponential.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 template <typename T> inline T CLAMPVALUE(T val, T minimum, T maximum)
 {
@@ -4391,6 +4399,176 @@ CGO* CGOOptimizeSpheresToVBONonIndexed(
     CGOFree(cgo);
   }
   return (cgo);
+}
+
+namespace
+{
+/// Shortest kept semi-axis relative to the longest, so that flat (non-positive
+/// definite) ellipsoids still render as thin discs like the triangle mesh.
+constexpr float MIN_ELLIPSOID_AXIS_RATIO = 1e-3f;
+
+/**
+ * @brief Lengthens a collapsed semi-axis so that the axis matrix is invertible.
+ * @param axes Semi-axis vectors, modified in place
+ * @return false for needles and points, which the triangle mesh doesn't show
+ */
+bool RegularizeEllipsoidAxes(std::array<glm::vec3, 3>& axes)
+{
+  const float longest = std::max(
+      {glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2])});
+  if (!(longest > 0.f)) {
+    return false;
+  }
+  const float shortest = longest * MIN_ELLIPSOID_AXIS_RATIO;
+  for (int i = 0; i < 3; ++i) {
+    if (glm::length(axes[i]) < shortest) {
+      const auto normal = glm::cross(axes[(i + 1) % 3], axes[(i + 2) % 3]);
+      if (glm::length(normal) < longest * shortest) {
+        return false;
+      }
+      axes[i] = glm::normalize(normal) * shortest;
+    }
+  }
+  return true;
+}
+
+/// Per-vertex attributes of the ellipsoid billboards
+struct EllipsoidImpostorData {
+  std::vector<glm::vec4> centerRadius;
+  std::array<std::vector<glm::vec3>, 3> axes;
+  std::vector<std::array<std::uint8_t, 4>> colors;
+  std::vector<float> rightUpFlags;
+  std::vector<int> pickColors; ///< atom and bond per ellipsoid
+  glm::vec3 min{FLT_MAX};
+  glm::vec3 max{-FLT_MAX};
+};
+
+/**
+ * @brief Collects the billboard vertices of every CGO_ELLIPSOID in @p I.
+ */
+EllipsoidImpostorData GetEllipsoidImpostorData(const CGO* I)
+{
+  // Same billboard corners as CGOOptimizeSpheresToVBONonIndexed
+#if defined(PURE_OPENGL_ES_2)
+  constexpr float RIGHT_UP_FLAGS[VerticesPerSphere()] = {0, 1, 3, 3, 2, 0};
+#else
+  constexpr float RIGHT_UP_FLAGS[VerticesPerSphere()] = {0, 1, 3, 2};
+#endif
+  EllipsoidImpostorData data;
+  const auto numVertices =
+      CGOCountNumberOfOperationsOfType(I, CGO_ELLIPSOID) * VerticesPerSphere();
+  data.centerRadius.reserve(numVertices);
+  data.colors.reserve(numVertices);
+  data.rightUpFlags.reserve(numVertices);
+  for (auto& axis : data.axes) {
+    axis.reserve(numVertices);
+  }
+
+  std::array<std::uint8_t, 4> color{0, 0, 0, 255};
+  int pickColor[2] = {0, cPickableNoPick};
+  for (auto it = I->begin(); !it.is_stop(); ++it) {
+    const auto pc = it.data();
+    switch (it.op_code()) {
+    case CGO_COLOR:
+      for (int i = 0; i < 3; ++i) {
+        color[i] = CLIP_COLOR_VALUE(pc[i]);
+      }
+      break;
+    case CGO_ALPHA:
+      color[3] = CLIP_COLOR_VALUE(*pc);
+      break;
+    case CGO_PICK_COLOR:
+      pickColor[0] = CGO_get_uint(pc);
+      pickColor[1] = CGO_get_int(pc + 1);
+      break;
+    case CGO_ELLIPSOID: {
+      const auto center = glm::make_vec3(pc);
+      const float radius = pc[3];
+      std::array<glm::vec3, 3> axes{glm::make_vec3(pc + 4),
+          glm::make_vec3(pc + 7), glm::make_vec3(pc + 10)};
+      if (!RegularizeEllipsoidAxes(axes)) {
+        break;
+      }
+      // Each coordinate's extent is the length of that row of the axis matrix
+      const auto extent =
+          std::abs(radius) *
+          glm::sqrt(axes[0] * axes[0] + axes[1] * axes[1] + axes[2] * axes[2]);
+      data.min = glm::min(data.min, center - extent);
+      data.max = glm::max(data.max, center + extent);
+      for (const float flag : RIGHT_UP_FLAGS) {
+        data.centerRadius.emplace_back(center, radius);
+        for (int i = 0; i < 3; ++i) {
+          data.axes[i].push_back(axes[i]);
+        }
+        data.colors.push_back(color);
+        data.rightUpFlags.push_back(flag);
+      }
+      data.pickColors.insert(
+          data.pickColors.end(), std::begin(pickColor), std::end(pickColor));
+    } break;
+    }
+  }
+  return data;
+}
+} // namespace
+
+CGO* CGOOptimizeEllipsoidsToVBONonIndexed(const CGO* I)
+{
+  if (!I) {
+    return nullptr;
+  }
+  auto* G = I->G;
+  if (!G->ShaderMgr->ShaderPrgExists("ellipsoid")) {
+    return nullptr;
+  }
+  const auto data = GetEllipsoidImpostorData(I);
+  const int numEllipsoids = data.pickColors.size() / 2;
+  if (numEllipsoids == 0) {
+    return nullptr;
+  }
+
+  const auto numVertices = data.rightUpFlags.size();
+  auto& vbo = CreateVertexBuffer(G);
+  BufferDataDesc vertDescs{{
+      BufferDesc("a_vertex_radius", VertexFormat::Float4,
+          numVertices * sizeof(glm::vec4), data.centerRadius.data()),
+      BufferDesc("a_Color", VertexFormat::UByte4Norm, numVertices * 4,
+          data.colors.data()),
+      BufferDesc("a_rightUpFlags", VertexFormat::Float,
+          numVertices * sizeof(float), data.rightUpFlags.data()),
+      BufferDesc("a_ellipsoid_axis0", VertexFormat::Float3,
+          numVertices * sizeof(glm::vec3), data.axes[0].data()),
+      BufferDesc("a_ellipsoid_axis1", VertexFormat::Float3,
+          numVertices * sizeof(glm::vec3), data.axes[1].data()),
+      BufferDesc("a_ellipsoid_axis2", VertexFormat::Float3,
+          numVertices * sizeof(glm::vec3), data.axes[2].data()),
+  }};
+  SetVertexBufferData(G, vbo, std::move(vertDescs));
+
+  auto& pickvbo = CreateVertexBuffer(
+      G, VertexBufferLayout::Sequential, MemoryUsageProperty::CpuToGpu);
+  BufferDataDesc pickDescs{{
+      BufferDesc("a_Color", VertexFormat::UByte4Norm, 0),
+      BufferDesc("a_Color", VertexFormat::UByte4Norm, numVertices * 4),
+  }};
+  SetVertexBufferDataSized(G, pickvbo, std::move(pickDescs), numVertices * 8);
+
+  // The sphere billboard draw (one pick color per primitive) fits ellipsoids
+  // unchanged
+  auto* cgo = CGONew(G);
+  cgo->has_draw_buffers = true;
+  CGOEnable(cgo, GL_ELLIPSOID_SHADER);
+  auto* pickColors = reinterpret_cast<int*>(cgo->add<cgo::draw::sphere_buffers>(
+      numEllipsoids, 1, vbo.get_hash_id(), pickvbo.get_hash_id()));
+  std::copy(data.pickColors.begin(), data.pickColors.end(), pickColors);
+  CGODisable(cgo, GL_ELLIPSOID_SHADER);
+  CGOBoundingBox(cgo, glm::value_ptr(data.min), glm::value_ptr(data.max));
+  CGOStop(cgo);
+  cgo->use_shader = true;
+  cgo->cgo_shader_ub_color = true;
+  cgo->cgo_shader_ub_normal =
+      SettingGet<bool>(G, cSetting_cgo_shader_ub_normal);
+  return cgo;
 }
 
 CGO* CGOOptimizeBezier(const CGO* I)

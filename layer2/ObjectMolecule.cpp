@@ -931,6 +931,9 @@ std::unique_ptr<int[]> LoadTrajSeleHelper(
     if (SelectorIsMember(G, obj->AtomInfo[atm].selEntry, sele0)) {
       cs->IdxToAtm[idx_new] = atm;
       cs->AtmToIdx[atm] = idx_new;
+      if (!cs->Anisou.empty()) {
+        cs->Anisou[idx_new] = cs->Anisou[idx];
+      }
       xref[idx] = idx_new;
       ++idx_new;
     } else {
@@ -942,6 +945,9 @@ std::unique_ptr<int[]> LoadTrajSeleHelper(
   cs->NIndex = idx_new;
   cs->IdxToAtm.resize(cs->NIndex);
   cs->Coord.resize(cs->NIndex * 3);
+  if (!cs->Anisou.empty()) {
+    cs->Anisou.resize(cs->NIndex);
+  }
 
   return xref;
 }
@@ -7682,6 +7688,11 @@ static char* sdl_mol_prop_name(const char* prop, short* isprop)
 
 static short is_sdl_mol_prop_name(const char* prop)
 {
+  // Only a line starting with '>' can be a data header
+  if (prop[0] != '>') {
+    return false;
+  }
+
   short isprop;
   char* cctmp = pymol::malloc<char>(strlen(prop) + 1);
   strcpy(cctmp, prop);

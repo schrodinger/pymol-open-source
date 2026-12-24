@@ -14,6 +14,8 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 // for pymol::default_free
@@ -35,6 +37,8 @@ class zstring_view {
 
 public:
   zstring_view(const char* s) : m_data(s) {}
+
+  const char* c_str() const { return m_data; }
 
   bool operator<(zstring_view rhs) const {
     return std::strcmp(m_data, rhs.m_data) < 0;
@@ -233,13 +237,17 @@ public:
   /// Number of elements in this array (= number of rows in loop)
   unsigned size() const;
 
-  /// True if value in ['.', '?']
+  /// True if value in ['.', '?'] (BinaryCIF: masked or empty string)
   bool is_missing(unsigned pos = 0) const {
     if (auto arr = std::get_if<cif_detail::cif_str_array>(&m_array)) {
       return !arr->get_value_raw(pos);
-    } else {
-      return false;
+    } else if (auto arr = std::get_if<cif_detail::bcif_array>(&m_array)) {
+      if (pos >= arr->m_arr.size())
+        return true;
+      auto str = std::get_if<std::string>(&arr->m_arr[pos]);
+      return str && str->empty();
     }
+    return true;
   }
 
   /// True if all values in ['.', '?']
@@ -378,6 +386,14 @@ public:
 
   /// Get a pointer to a save frame or nullptr if not found
   const cif_detail::cif_str_data* get_saveframe(const char* code) const;
+
+  /**
+   * Items of a category, like ("model_id", array) for
+   * "_ihm_model_list.model_id", in item name order.
+   * @param category Lower case name with leading underscore
+   */
+  std::vector<std::pair<std::string_view, const cif_array*>> get_category(
+      std::string_view category) const;
 };
 
 namespace cif

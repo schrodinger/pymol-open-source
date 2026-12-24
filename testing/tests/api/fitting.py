@@ -37,6 +37,27 @@ class TestFitting(testing.PyMOLTestCase):
         rms = cmd.rms_cur("m1", "m2")
         self.assertEqual(rms, 0.0)
 
+    @testing.foreach(1, 2)
+    def testFitMatrixMode2IdentityStateMatrix(self, mobile_state):
+        """matrix_mode 2 stores the fit in the mobile state's matrix, also when
+        that matrix starts out as identity (which is stored as no matrix)."""
+        cmd.set("matrix_mode", 2)
+        cmd.fab("AAAAA", "m1")
+        cmd.create("m1", "m1", 1, 2)
+        cmd.create("m2", "m1", 1, 1)
+        cmd.load_coords(cmd.get_coords("m2", 1) + [1.0, 2.0, 3.0], "m2")
+        rms = cmd.fit("m1", "m2", mobile_state=mobile_state)
+        self.assertAlmostEqual(rms, 0.0, delta=1e-3)
+        shifted = (1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 0, 1)
+        identity = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+        self.assertArrayEqual(
+            cmd.get_object_matrix("m1", mobile_state, 0), shifted, delta=1e-3)
+        self.assertEqual(
+            cmd.get_object_matrix("m1", 3 - mobile_state, 0), identity)
+        self.assertAlmostEqual(
+            cmd.rms_cur("m1", "m2", mobile_state=mobile_state), 0.0,
+            delta=1e-3)
+
     def testIntraFit(self):
         cmd.fragment("gly", "m1")
         cmd.create("m1", "m1", 1, 2)

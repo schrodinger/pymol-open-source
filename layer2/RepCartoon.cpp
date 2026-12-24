@@ -2288,28 +2288,31 @@ void CartoonGenerateRefine(int refine, int sampling, float *v, float *vn, float 
   }
 }
 
-static
-int CartoonExtrudeTube(short use_cylinders_for_strands, CExtrude *ex, CGO *cgo, float tube_radius, int tube_quality, cCylCap tube_cap){
+static int CartoonExtrudeTube(short use_cylinders_for_strands, CExtrude* ex,
+    CGO* cgo, float tube_radius, int tube_quality, cCylCap tube_cap,
+    bool closed = false)
+{
   int ok = true;
   if (use_cylinders_for_strands){
     ok &= ExtrudeCylindersToCGO(ex, cgo, tube_radius);
   } else {
     ok &= ExtrudeCircle(ex, tube_quality, tube_radius);
     if (ok)
-      ExtrudeBuildNormals1f(ex);
+      ExtrudeBuildNormals1f(ex, closed);
     if (ok)
       ok &= ExtrudeCGOSurfaceTube(ex, cgo, tube_cap, nullptr, use_cylinders_for_strands);
   }
   return ok;
 }
 
-static
-int CartoonExtrudePutty(PyMOLGlobals *G, ObjectMolecule *obj, CoordSet *cs, CGO *cgo, CExtrude *ex,
-                        int putty_quality, float putty_radius, float *putty_vals, int sampling){
+static int CartoonExtrudePutty(PyMOLGlobals* G, ObjectMolecule* obj,
+    CoordSet* cs, CGO* cgo, CExtrude* ex, int putty_quality, float putty_radius,
+    float* putty_vals, int sampling, bool closed = false)
+{
   int ok;
   ok = ExtrudeCircle(ex, putty_quality, putty_radius);
   if (ok)
-    ExtrudeBuildNormals1f(ex);
+    ExtrudeBuildNormals1f(ex, closed);
   if (ok)
     ok &= ExtrudeComputePuttyScaleFactors(ex, obj,
                                           SettingGet_i(G, cs->Setting.get(), obj->Setting.get(), cSetting_cartoon_putty_transform),
@@ -2324,13 +2327,14 @@ int CartoonExtrudePutty(PyMOLGlobals *G, ObjectMolecule *obj, CoordSet *cs, CGO 
   return ok;
 }
 
-static
-int CartoonExtrudeCircle(CExtrude *ex, CGO *cgo, short use_cylinders_for_strands, int loop_quality, float loop_radius, cCylCap loop_cap,
-    int dash=0) {
+static int CartoonExtrudeCircle(CExtrude* ex, CGO* cgo,
+    short use_cylinders_for_strands, int loop_quality, float loop_radius,
+    cCylCap loop_cap, int dash = 0, bool closed = false)
+{
   int ok;
   ok = ExtrudeCircle(ex, loop_quality, loop_radius);
   if (ok)
-    ExtrudeBuildNormals1f(ex);
+    ExtrudeBuildNormals1f(ex, closed);
   if (ok)
     ok &= ExtrudeCGOSurfaceTube(ex, cgo, loop_cap, nullptr, use_cylinders_for_strands, dash);
   return ok;
@@ -2658,24 +2662,30 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
     extrudeFlag = false;
     contigFlag = false;
 
-    // Pre-compute which atoms at the start of a cyclic segment will be consumed
-    // by the closing edge extension. The closing edge extrusion continues past
-    // firstIdx so that the tube is one continuous piece with no seam.
+    // Atoms at the start of a cyclic segment that the closing extrusion (typed
+    // by the segment's last edge) continues over, so the tube has no seam. A
+    // ring of one type skips none: it is one extrusion from its first atom.
     std::unordered_set<int> cyclicSkipAtoms;
     if (cyclicSegs) {
-      for (auto& [segId, cinfo] : *cyclicSegs) {
-        int closureCar = car[cinfo.lastIdx].getCCIn();
-        // Check if the first atoms match the closure cartoon type
-        for (int i = cinfo.firstIdx; i < cinfo.lastIdx; i++) {
-          if (seg[i] != segId) break;
-          if (car[i].getCCIn() != closureCar) break;
-          cyclicSkipAtoms.insert(i);
+      for (auto const& [segId, cinfo] : *cyclicSegs) {
+        int const closureCar = prioritize(
+            car[cinfo.lastIdx - 1].getCCOut(), car[cinfo.lastIdx].getCCIn());
+        int end = cinfo.firstIdx;
+        while (end < cinfo.lastIdx && car[end].getCCIn() == closureCar) {
+          ++end;
+        }
+        if (end < cinfo.lastIdx) {
+          for (int i = cinfo.firstIdx; i < end; ++i) {
+            cyclicSkipAtoms.insert(i);
+          }
         }
       }
     }
 
     const auto helix_radius = SettingGet<float>(
         G, cs->Setting.get(), obj->Setting.get(), cSetting_cartoon_helix_radius);
+
+    int extrusionStart = 0; // trace index of the current extrusion's start
 
     while(contFlag) {
       // Skip atoms that will be consumed by cyclic closure extension
@@ -2716,6 +2726,9 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
                                         ? sampling_cylindrical_helices
                                         : sampling;
 
+          if (n_p == 0) {
+            extrusionStart = a;
+          }
           CartoonGenerateSample(G, cur_sampling, &n_p, dev, vo, v1, v2, c1, c2,
               alpha1, alpha2, ai1->masked ? -1 : atom_index1,
               ai2->masked ? -1 : atom_index2, power_a, power_b, &vc, &valpha,
@@ -2753,6 +2766,7 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
         // 2. The first atom's cartoon type matches the current extrusion type
         //    (otherwise we'd stretch a tube/loop into an arrow/sheet)
         bool isCyclicExtrusion = false;
+        bool isClosedRing = false;
         if (ok && cyclicSegs && n_p > 0) {
           int lastSegId = *(segptr - 1);
           auto cit = cyclicSegs->find(lastSegId);
@@ -2761,6 +2775,7 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
             int firstCarType = car[cinfo.firstIdx].getCCIn();
             if (firstCarType == cur_car) {
               isCyclicExtrusion = true;
+              isClosedRing = (extrusionStart == cinfo.firstIdx);
 
             // Generate closing edge samples (last atom -> first atom)
             float close_v1[6], close_v2[6], close_vo[6];
@@ -2799,10 +2814,7 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
 
             // Continue past firstIdx through skipped atoms so this extrusion
             // covers the full loop section with no seam at the joint
-            for (int ci = cinfo.firstIdx;
-                 ci < cinfo.lastIdx && seg[ci] == lastSegId &&
-                 car[ci].getCCIn() == cur_car && seg[ci] == seg[ci + 1];
-                 ci++) {
+            for (int ci = cinfo.firstIdx; cyclicSkipAtoms.count(ci); ci++) {
               float cont_v1[6], cont_v2[6], cont_vo[6];
               copy3f(pv + ci * 3, cont_v1);
               copy3f(pv + (ci + 1) * 3, cont_v1 + 3);
@@ -2844,21 +2856,35 @@ CGO *GenerateRepCartoonCGO(CoordSet *cs, ObjectMolecule *obj, nuc_acid_data *nda
             ExtrudeTruncate(ex, n_p);
             ok &= ExtrudeComputeTangents(ex);
           }
+          if (ok && isClosedRing) {
+            // both ends are at the first atom: one tangent leaves no crack
+            float* const first = ex->n;
+            float* const last = ex->n + 9 * (n_p - 1);
+            add3f(first, last, first);
+            normalize3f(first);
+            copy3f(first, last);
+          }
           if (ok){
           /* set up shape */
           switch (cur_car) {
           case cCartoon_tube:
-            ok = CartoonExtrudeTube(use_cylinders_for_strands, ex, cgo, tube_radius, tube_quality,
-                isCyclicExtrusion ? cCylCap::Flat : tube_cap);
+            ok = CartoonExtrudeTube(use_cylinders_for_strands, ex, cgo,
+                tube_radius, tube_quality,
+                isClosedRing        ? cCylCap::None
+                : isCyclicExtrusion ? cCylCap::Flat
+                                    : tube_cap,
+                isClosedRing);
             break;
           case cCartoon_putty:
-            ok = CartoonExtrudePutty(G, obj, cs, cgo, ex, putty_quality, putty_radius, putty_vals, sampling);
+            ok = CartoonExtrudePutty(G, obj, cs, cgo, ex, putty_quality,
+                putty_radius, putty_vals, sampling, isClosedRing);
             if (!ok)
               contFlag = false;
             break;
           case cCartoon_loop:
-            ok = CartoonExtrudeCircle(ex, cgo, use_cylinders_for_strands, loop_quality, loop_radius,
-                isCyclicExtrusion ? cCylCap::None : loop_cap);
+            ok = CartoonExtrudeCircle(ex, cgo, use_cylinders_for_strands,
+                loop_quality, loop_radius,
+                isCyclicExtrusion ? cCylCap::None : loop_cap, 0, isClosedRing);
             break;
           case cCartoon_dash:
             ok = CartoonExtrudeCircle(ex, cgo, use_cylinders_for_strands, loop_quality, loop_radius, loop_cap, 2);

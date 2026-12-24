@@ -31,6 +31,7 @@ class Label(Wizard):
         Wizard.__init__(self,_self)
         self.cmd.unpick()
         self.cmd.deselect()
+        self.selection_mode = self.cmd.get_setting_int('mouse_selection_mode')
         self.cmd.set('mouse_selection_mode', 0)
 
         self.menu = {
@@ -41,6 +42,9 @@ class Label(Wizard):
                 for (i, name) in enumerate(self.mode_names)
             ]
         }
+
+    def cleanup(self):
+        self.cmd.set('mouse_selection_mode', self.selection_mode)
 
     def get_event_mask(self):
         return Wizard.event_mask_pick + Wizard.event_mask_select

@@ -25,8 +25,11 @@ from .importing import \
       read_pdbstr,        \
       read_xplorstr,      \
       fetch,              \
+      fetch_af,           \
       set_session,        \
       space
+
+from .ihm import fetch_ihm
 
 #--------------------------------------------------------------------
 from . import creating

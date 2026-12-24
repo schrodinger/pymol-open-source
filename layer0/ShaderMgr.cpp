@@ -648,7 +648,8 @@ void CShaderMgr::Config() {
   if (GET_FRAGDEPTH_SUPPORT()) {
     make_program("cylinder", "cylinder.vs", "cylinder.fs");
     make_program("sphere", "sphere.vs", "sphere.fs");
-  }  
+    make_program("ellipsoid", "ellipsoid.vs", "ellipsoid.fs");
+  }
 
   make_program("ramp", "ramp.vs", "ramp.fs");
   programs["ramp"]->uniformLocations[RAMP_OFFSETPT] = "offsetPt";
@@ -695,15 +696,28 @@ void CShaderMgr::Config() {
   SettingSet<bool>(G, cSetting_use_tessellation_shaders, 0);
 #endif
 
-#define check_program(name, setting, value) {   \
-    if (!programs[name]->reload()) {            \
-      SettingSetGlobal_i(G, setting, value);    \
-      programs.erase(name);                     \
-    }}                                          \
-  // other shader compilation tests
   if (GET_FRAGDEPTH_SUPPORT()) {
-  check_program("cylinder", cSetting_render_as_cylinders, 0);
-  check_program("sphere", cSetting_sphere_mode, 0);
+    // Link as well as compile: a program that only fails to link (e.g.
+    // varying limits) would otherwise stay registered with GL errors pending.
+    const auto drop_unlinkable = [&](const char* name) {
+      auto it = programs.find(name);
+      if (it == programs.end() ||
+          (it->second->reload() && it->second->Link())) {
+        return false;
+      }
+      it->second->Invalidate();
+      delete it->second;
+      programs.erase(it);
+      return true;
+    };
+    if (drop_unlinkable("cylinder")) {
+      SettingSetGlobal_i(G, cSetting_render_as_cylinders, 0);
+    }
+    if (drop_unlinkable("sphere")) {
+      SettingSetGlobal_i(G, cSetting_sphere_mode, 0);
+    }
+    // Without the impostor shader, ellipsoids keep the triangle mesh.
+    drop_unlinkable("ellipsoid");
   }
 
 #ifndef _PYMOL_NO_AA_SHADERS
@@ -1068,6 +1082,26 @@ CShaderPrg *CShaderMgr::Enable_DefaultSphereShader(RenderPass pass) {
   shaderPrg->SetBgUniforms();
 
   return (shaderPrg);
+}
+
+CShaderPrg* CShaderMgr::Get_EllipsoidShader(RenderPass pass)
+{
+  return GetShaderPrg("ellipsoid", 1, pass);
+}
+
+CShaderPrg* CShaderMgr::Enable_EllipsoidShader(RenderPass pass)
+{
+  CShaderPrg* shaderPrg = Get_EllipsoidShader(pass);
+  if (!shaderPrg) {
+    return nullptr;
+  }
+  shaderPrg->Enable();
+  shaderPrg->SetLightingEnabled(1);
+  shaderPrg->Set_Stereo_And_AnaglyphMode();
+  shaderPrg->Set_Specular_Values();
+  shaderPrg->Set_Matrices();
+  shaderPrg->SetBgUniforms();
+  return shaderPrg;
 }
 
 CShaderPrg *CShaderMgr::Get_ConnectorShader(RenderPass pass){

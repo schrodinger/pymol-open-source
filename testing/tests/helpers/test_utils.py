@@ -64,8 +64,8 @@ def get_imagearray(cmd, **kwargs) -> numpy.array:
         cmd.png(filename, **kwargs)
         img = Image.open(filename)
 
-        return numpy.array(img.getdata(),
-                           numpy.uint8).reshape((img.size[1], img.size[0], -1))
+        return numpy.array(img, numpy.uint8).reshape(
+            (img.size[1], img.size[0], -1))
 
 
 def _imageHasColor(cmd, color, img, delta=0) -> bool:

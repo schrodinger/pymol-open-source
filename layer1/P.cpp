@@ -2752,6 +2752,25 @@ GIL_Ensure::~GIL_Ensure()
 {
   PyGILState_Release(state);
 }
+
+void onWindow(const std::function<void(PyObject*)>& onWindow)
+{
+  GIL_Ensure gil;
+  // borrowed, and no error if the module was never imported
+  PyObject* gui =
+      PyDict_GetItemString(PyImport_GetModuleDict(), "pmg_qt.pymol_qt_gui");
+  if (!gui) {
+    return;
+  }
+  unique_PyObject_ptr window(PyObject_GetAttrString(gui, "window"));
+  if (!window) {
+    PyErr_Clear();
+    return;
+  }
+  if (window.get() != Py_None) {
+    onWindow(window.get());
+  }
+}
 } // namespace pymol
 
 #endif

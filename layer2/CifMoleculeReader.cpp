@@ -15,6 +15,10 @@
 #include <vector>
 #include <memory>
 #include <array>
+#include <cmath>
+#include <span>
+#include <tuple>
+#include <utility>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -51,6 +55,7 @@
 #include "pymol/zstring_view.h"
 #include "Feedback.h"
 
+#include "MapFFT.h"
 #include "pocketfft_hdronly.h"
 
 #include "Property.h"
@@ -134,6 +139,7 @@ struct CifContentInfo {
   std::set<lexidx_t> chains_filter;
   std::set<std::string> polypeptide_entities; // entity ids
   std::map<std::string, seqvec_t> sequences;  // entity_id -> [resn1, resn2, ...]
+  std::set<std::string> bead_asym_ids;        // asym ids with IHM sphere beads
 
   // _pdbx_poly_seq_scheme: label_asym_id -> (label_seq_id -> auth numbering)
   struct SeqSchemeEntry {
@@ -1051,15 +1057,83 @@ public:
 };
 
 /**
+ * Map IHM model ids to states in `_ihm_model_list` order, so `_atom_site`
+ * and coarse-grained bead tables of the same model share a state.
+ * @param model_to_state Mapper to seed (no-op if it keeps model numbers)
+ */
+static void seed_ihm_model_states(
+    const pymol::cif_data& data, ModelStateMapper& model_to_state)
+{
+  if (auto* arr = data.get_arr("_ihm_model_list.model_id")) {
+    for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+      model_to_state(arr->as_i(i, 1));
+    }
+  }
+}
+
+/**
+ * Title each IHM model's state "<ensemble_name>: <model_name>", taking the
+ * first `_ihm_ensemble_info` row whose model group holds the model, or the
+ * model name alone if no ensemble does.
+ * @param model_to_state Mapper seeded by seed_ihm_model_states
+ */
+static void read_ihm_state_titles(const pymol::cif_data& data,
+    ObjectMolecule& I, ModelStateMapper& model_to_state)
+{
+  auto* arr_model_id = data.get_arr("_ihm_model_list.model_id");
+  if (!arr_model_id) {
+    return;
+  }
+
+  std::multimap<int, int> group_models;
+  auto* arr_link_group = data.get_arr("_ihm_model_group_link.group_id");
+  auto* arr_link_model = data.get_opt("_ihm_model_group_link.model_id");
+  unsigned const n_links = arr_link_group ? arr_link_group->size() : 0;
+  for (unsigned i = 0; i != n_links; ++i) {
+    group_models.emplace(arr_link_group->as_i(i), arr_link_model->as_i(i));
+  }
+
+  std::map<int, std::string> model_ensemble;
+  auto* arr_ens_group = data.get_arr("_ihm_ensemble_info.model_group_id");
+  auto* arr_ens_name = data.get_opt("_ihm_ensemble_info.ensemble_name");
+  unsigned const n_ensembles = arr_ens_group ? arr_ens_group->size() : 0;
+  for (unsigned i = 0; i != n_ensembles; ++i) {
+    std::string const name = arr_ens_name->as_s(i);
+    if (name.empty()) {
+      continue;
+    }
+    auto [first, last] = group_models.equal_range(arr_ens_group->as_i(i));
+    for (auto it = first; it != last; ++it) {
+      model_ensemble.try_emplace(it->second, name);
+    }
+  }
+
+  auto* arr_model_name = data.get_opt("_ihm_model_list.model_name");
+  for (unsigned i = 0, n = arr_model_id->size(); i != n; ++i) {
+    int const model = arr_model_id->as_i(i, 1);
+    std::string title = arr_model_name->as_s(i);
+    if (auto it = model_ensemble.find(model); it != model_ensemble.end()) {
+      title = title.empty() ? it->second : it->second + ": " + title;
+    }
+    int const state = model_to_state(model);
+    if (!title.empty() && state >= 1 && state <= I.NCSet && I.CSet[state - 1]) {
+      I.CSet[state - 1]->setTitle(title);
+    }
+  }
+}
+
+/**
  * Read ATOM_SITE
  *
  * atInfoPtr: atom info array to fill
  * info: data content configuration to populate with collected information
+ * model_to_state: model number to state mapper, shared with IHM beads
  *
  * return: models as VLA of coordinate sets
  */
 static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
-    AtomInfoType** atInfoPtr, CifContentInfo& info, bool discrete, bool quiet)
+    AtomInfoType** atInfoPtr, CifContentInfo& info,
+    ModelStateMapper& model_to_state, bool discrete, bool quiet)
 {
 
   const cif_array *arr_x, *arr_y, *arr_z;
@@ -1121,7 +1195,8 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
   arr_q           = data->get_opt("_atom_site?occupancy");
   arr_ID          = data->get_opt("_atom_site.id",
                                   "_atom_site_label");
-  arr_mod_num     = data->get_opt("_atom_site.pdbx_pdb_model_num");
+  arr_mod_num =
+      data->get_opt("_atom_site.pdbx_pdb_model_num", "_atom_site.ihm_model_id");
   arr_entity_id   = data->get_arr("_atom_site.label_entity_id"); // nullptr
 
   const cif_array * arr_color = data->get_arr("_atom_site.pymol_color");
@@ -1136,7 +1211,6 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
   if (!arr_chain)
     arr_chain = arr_segi;
 
-  ModelStateMapper model_to_state(!SettingGetGlobal_i(G, cSetting_pdb_honor_model_number));
   int nrows = arr_x->size();
   AtomInfoType *ai;
   int atomCount = 0;
@@ -1281,11 +1355,78 @@ static CoordSet** read_atom_site(PyMOLGlobals* G, const pymol::cif_data* data,
 }
 
 /**
+ * Reads local QA metrics from a CIF file and sets them as a 'plddt'
+ * atom property.
+ * @param G A pointer to the global PyMOL state object.
+ * @param data A pointer to the parsed CIF data containing the QA metrics.
+ * @param  atInfo A reference to the molecule's atom information array.
+ * The 'plddt' property will be set on the atoms within this array.
+ * @return True if the CIF arrays were found and processed, false
+ * otherwise.
+ */
+pymol::Result<bool> read_ma_qa_metric_local(PyMOLGlobals* G,
+    const pymol::cif_data* data, pymol::vla<AtomInfoType>& atInfo)
+{
+  auto* arr_asym_id = data->get_arr("_ma_qa_metric_local.label_asym_id");
+  auto* arr_seq_id = data->get_arr("_ma_qa_metric_local.label_seq_id");
+  auto* arr_metric_value = data->get_arr("_ma_qa_metric_local.metric_value");
+  if (!arr_asym_id || !arr_seq_id || !arr_metric_value) {
+    return false;
+  }
+
+  using ResidueKey = std::pair<lexborrow_t, int>;
+  std::map<ResidueKey, std::vector<int>> residue_map;
+
+  for (int i = 0; i < atInfo.size(); ++i) {
+    const AtomInfoType* ai = atInfo.data() + i;
+    // metrics are keyed by label_asym_id, which the reader stores in segi
+    residue_map[ResidueKey(ai->segi, ai->temp1)].push_back(i);
+  }
+
+  pymol::GIL_Ensure gil;
+  for (int i = 0; i < arr_metric_value->size(); i++) {
+    const lexborrow_t chain = LexBorrow(G, arr_asym_id->as_s(i));
+    const int resv = arr_seq_id->as_i(i);
+    const float metric_value = arr_metric_value->as_f(i);
+
+    ResidueKey key(chain, resv);
+    auto it = residue_map.find(key);
+    if (it != residue_map.end()) {
+      const std::vector<int>& atom_indices = it->second;
+      for (auto atmIdx : atom_indices) {
+        auto& ai = atInfo[atmIdx];
+        PropertyCheckUniqueID(G, &ai);
+        PropertySet(G, ai.prop_id, "plddt",
+            PyFloat_FromDouble(metric_value));
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Read monomer sequences of all polymer entities from `_entity_poly_seq`
+ * @param[out] sequences entity_id -> [resn1, resn2, ...]
+ */
+static void read_entity_poly_seq(
+    const pymol::cif_data& data, std::map<std::string, seqvec_t>& sequences)
+{
+  const cif_array *arr_entity_id, *arr_num, *arr_mon_id;
+  if ((arr_entity_id = data.get_arr("_entity_poly_seq.entity_id")) &&
+      (arr_num = data.get_arr("_entity_poly_seq.num")) &&
+      (arr_mon_id = data.get_arr("_entity_poly_seq.mon_id"))) {
+    for (unsigned i = 0, n = arr_entity_id->size(); i < n; i++) {
+      sequences[arr_entity_id->as_s(i)].set(
+          arr_num->as_i(i), arr_mon_id->as_s(i));
+    }
+  }
+}
+
+/**
  * Update `info` with entity polymer information
  */
 static bool read_entity_poly(PyMOLGlobals * G, const pymol::cif_data * data, CifContentInfo &info) {
-  const cif_array *arr_entity_id = nullptr, *arr_type = nullptr,
-        *arr_num = nullptr, *arr_mon_id = nullptr;
+  const cif_array *arr_entity_id = nullptr, *arr_type = nullptr;
 
   if (!(arr_entity_id     = data->get_arr("_entity_poly.entity_id")) ||
       !(arr_type          = data->get_arr("_entity_poly.type")))
@@ -1324,16 +1465,7 @@ static bool read_entity_poly(PyMOLGlobals * G, const pymol::cif_data * data, Cif
   }
 
   if (!arr_seq_one_letter) {
-    // sequences
-    if ((arr_entity_id     = data->get_arr("_entity_poly_seq.entity_id")) &&
-        (arr_num           = data->get_arr("_entity_poly_seq.num")) &&
-        (arr_mon_id        = data->get_arr("_entity_poly_seq.mon_id"))) {
-      for (unsigned i = 0, n = arr_entity_id->size(); i < n; i++) {
-        info.sequences[arr_entity_id->as_s(i)].set(
-            arr_num->as_i(i),
-            arr_mon_id->as_s(i));
-      }
-    }
+    read_entity_poly_seq(*data, info.sequences);
   }
 
   return true;
@@ -1493,7 +1625,10 @@ static bool add_missing_ca(PyMOLGlobals * G,
       current_scheme = nullptr;
       current_entity_id = entity_id;
 
-      if (info.is_polypeptide(entity_id) && !info.is_excluded_chain(atInfo[i].segi)) {
+      // beads cover the residues missing from _atom_site in IHM chains
+      if (info.is_polypeptide(entity_id) &&
+          !info.is_excluded_chain(atInfo[i].segi) &&
+          !info.bead_asym_ids.count(LexStr(G, atInfo[i].segi))) {
         // get new sequence
         auto it = info.sequences.find(entity_id);
         if (it != info.sequences.end()) {
@@ -2129,6 +2264,315 @@ static pymol::vla<BondType> read_pymol_bond(PyMOLGlobals * G, const pymol::cif_d
   return bondvla;
 }
 
+/// Atom name of an IHM coarse-grained sphere bead
+constexpr const char* IHM_BEAD_NAME = "BEAD";
+/// Atom name of an IHM coarse-grained Gaussian bead
+constexpr const char* IHM_GAUSSIAN_NAME = "GAUS";
+/// Contour that draws a Gaussian of covariance r^2/5 (a uniform sphere's) with
+/// radius ~r, so Gaussian and sphere beads of the same residues match in size
+constexpr float IHM_GAUSSIAN_ELLIPSOID_PROBABILITY = 0.82f;
+/// Residue name of a bead covering several residues (as in IMP's PDB output)
+constexpr const char* IHM_MULTI_RESIDUE_BEAD_RESN = "BEA";
+
+/**
+ * Author chain and residue number of one polymer residue
+ */
+struct AuthResidue {
+  std::string chain;
+  int resv;
+  char inscode;
+};
+
+/// (label asym_id, label seq_id) -> author residue
+using AuthResidueMap = std::map<std::pair<std::string, int>, AuthResidue>;
+
+/**
+ * Label residue range of one bead row, to bond sequence neighbors
+ */
+struct IhmBeadSpan {
+  std::string asym_id;
+  int state; ///< models may split a chain differently, so bond per state
+  int seq_id_begin;
+  int seq_id_end;
+  int atm;
+};
+
+/**
+ * Bond beads whose residue ranges are adjacent in the same chain and state
+ * @param spans Residue ranges of all bead rows (gets sorted)
+ */
+static void bond_adjacent_beads(
+    ObjectMolecule& I, std::vector<IhmBeadSpan>& spans)
+{
+  std::sort(spans.begin(), spans.end(),
+      [](const IhmBeadSpan& a, const IhmBeadSpan& b) {
+        return std::tie(a.asym_id, a.state, a.seq_id_begin, a.seq_id_end) <
+               std::tie(b.asym_id, b.state, b.seq_id_begin, b.seq_id_end);
+      });
+  std::set<std::pair<int, int>> bonds; // merged beads repeat in every state
+  for (std::size_t i = 1; i < spans.size(); ++i) {
+    auto const &prev = spans[i - 1], &next = spans[i];
+    if (prev.asym_id == next.asym_id && prev.state == next.state &&
+        prev.seq_id_end + 1 == next.seq_id_begin) {
+      bonds.emplace(std::minmax(prev.atm, next.atm));
+    }
+  }
+  I.Bond.reserve(I.NBond + bonds.size());
+  for (auto const& [atm1, atm2] : bonds) {
+    ObjectMoleculeAddBond2(&I, atm1, atm2, 1);
+  }
+  I.Bond.resize(I.NBond);
+}
+
+/**
+ * Read the label to author residue mapping of `_pdbx_poly_seq_scheme`, so
+ * beads get the chain and resi that `_atom_site` atoms get with cif_use_auth.
+ */
+static AuthResidueMap read_poly_seq_scheme_auth(const pymol::cif_data& data)
+{
+  AuthResidueMap residues;
+  const cif_array *arr_asym_id, *arr_seq_id, *arr_auth_seq, *arr_strand;
+  if (!(arr_asym_id = data.get_arr("_pdbx_poly_seq_scheme.asym_id")) ||
+      !(arr_seq_id = data.get_arr("_pdbx_poly_seq_scheme.seq_id")) ||
+      !(arr_auth_seq = data.get_arr("_pdbx_poly_seq_scheme.pdb_seq_num")) ||
+      !(arr_strand = data.get_arr("_pdbx_poly_seq_scheme.pdb_strand_id"))) {
+    return residues;
+  }
+
+  auto* arr_ins_code = data.get_opt("_pdbx_poly_seq_scheme.pdb_ins_code");
+  for (unsigned i = 0, n = arr_asym_id->size(); i != n; ++i) {
+    if (arr_strand->is_missing(i) || arr_auth_seq->is_missing(i)) {
+      continue;
+    }
+    residues[{arr_asym_id->as_s(i), arr_seq_id->as_i(i)}] = {
+        arr_strand->as_s(i), arr_auth_seq->as_i(i), arr_ins_code->as_s(i)[0]};
+  }
+  return residues;
+}
+
+/**
+ * Set the covariance of each Gaussian row as the U tensor of its state if
+ * models differ, else keep only the atom's (first model's) tensor.
+ * @param rows Coordinate set, index and U tensor of each Gaussian row
+ */
+static void set_ihm_gaussian_state_anisou(
+    const std::vector<std::tuple<CoordSet*, int, std::array<float, 6>>>& rows)
+{
+  bool const same =
+      std::all_of(rows.begin(), rows.end(), [](auto const& row) {
+        auto const& [cs, idx, U] = row;
+        auto const* atom_U = cs->getAnisou(idx);
+        return atom_U ? std::equal(U.begin(), U.end(), atom_U)
+                      : U == std::array<float, 6>{};
+      });
+  if (same) {
+    return;
+  }
+  for (auto const& [cs, idx, U] : rows) {
+    cs->Anisou.resize(cs->NIndex);
+    cs->Anisou[idx] = U;
+  }
+}
+
+/**
+ * Append one atom per bead of `_ihm_sphere_obj_site` or
+ * `_ihm_gaussian_obj_site`, merged across models by (asym_id, seq_id_begin,
+ * seq_id_end): segi = asym_id, chain/resi/resn of the first residue as for
+ * `_atom_site` (resn BEA if several), properties seq_id_begin/seq_id_end.
+ * - Sphere: name BEAD, vdw = object_radius, b = rmsf, shown as spheres
+ * - Gaussian: name GAUS, anisou = covariance (per state if models differ),
+ *   q = weight, vdw = radius of a uniform ball of that covariance, ellipsoids
+ * @param I Object to append bead atoms and coordinates to (unsorted)
+ * @param info Chain filter and cif_use_auth
+ * @param model_to_state Model id to state mapper shared with `_atom_site`
+ * @param gaussian Read `_ihm_gaussian_obj_site` instead of the spheres
+ * @param[out] spans Residue ranges of the rows, to bond sequence neighbors
+ * @return False if there are no beads or a model id is invalid
+ */
+static bool read_ihm_obj_site(PyMOLGlobals* G, const pymol::cif_data& data,
+    ObjectMolecule& I, const CifContentInfo& info,
+    ModelStateMapper& model_to_state, bool gaussian,
+    std::vector<IhmBeadSpan>& spans)
+{
+  std::string const category =
+      gaussian ? "_ihm_gaussian_obj_site." : "_ihm_sphere_obj_site.";
+  auto column = [&](std::string_view item) {
+    return data.get_arr((category + std::string(item)).c_str());
+  };
+  auto opt_column = [&](std::string_view item) {
+    return data.get_opt((category + std::string(item)).c_str());
+  };
+
+  std::string const xyz = gaussian ? "mean_cartn_" : "cartn_";
+  const cif_array *arr_x, *arr_y, *arr_z;
+  if (!(arr_x = column(xyz + 'x')) || !(arr_y = column(xyz + 'y')) ||
+      !(arr_z = column(xyz + 'z'))) {
+    return false;
+  }
+
+  auto* arr_id = opt_column("id");
+  auto* arr_entity_id = opt_column("entity_id");
+  auto* arr_seq_begin = opt_column("seq_id_begin");
+  auto* arr_seq_end = opt_column("seq_id_end");
+  auto* arr_asym_id = opt_column("asym_id");
+  auto* arr_radius = opt_column("object_radius");
+  auto* arr_rmsf = opt_column("rmsf");
+  auto* arr_weight = opt_column("weight");
+  auto* arr_model_id = opt_column("model_id");
+
+  // anisou order: U11, U22, U33, U12, U13, U23
+  std::array<const cif_array*, 6> arr_cov;
+  {
+    std::array const cov_items{"covariance_matrix[1][1]",
+        "covariance_matrix[2][2]", "covariance_matrix[3][3]",
+        "covariance_matrix[1][2]", "covariance_matrix[1][3]",
+        "covariance_matrix[2][3]"};
+    std::transform(
+        cov_items.begin(), cov_items.end(), arr_cov.begin(), opt_column);
+  }
+
+  unsigned const nrows = arr_x->size();
+  std::vector<int> states(nrows);
+  for (unsigned i = 0; i != nrows; ++i) {
+    if ((states[i] = model_to_state(arr_model_id->as_i(i, 1))) < 1) {
+      PRINTFB(G, FB_ObjectMolecule, FB_Errors)
+      " Error: model numbers < 1 not supported: %d\n", states[i] ENDFB(G);
+      return false;
+    }
+  }
+
+  std::map<std::string, seqvec_t> sequences;
+  read_entity_poly_seq(data, sequences);
+  auto const auth_residues =
+      info.use_auth ? read_poly_seq_scheme_auth(data) : AuthResidueMap();
+
+  int natom = I.NAtom;
+  int id_offset = 0; // bead ids continue after the _atom_site ids
+  for (int a = 0; a != natom; ++a) {
+    id_offset = std::max(id_offset, I.AtomInfo[a].id);
+  }
+  I.AtomInfo.reserve(natom + nrows);
+
+  // (asym_id, seq_id_begin, seq_id_end) -> bead atom and the last state it got
+  std::map<std::tuple<std::string, int, int>, std::pair<int, int>> merged;
+  std::vector<std::tuple<CoordSet*, int, std::array<float, 6>>> gaussian_rows;
+
+  for (unsigned i = 0; i != nrows; ++i) {
+    const char* asym_id = arr_asym_id->as_s(i);
+    if (info.is_excluded_chain(asym_id)) {
+      continue;
+    }
+
+    int const state = states[i];
+    int const begin = arr_seq_begin->as_i(i);
+    int const end = arr_seq_end->as_i(i, begin);
+    auto& [atm, merged_state] = merged[{asym_id, begin, end}];
+
+    std::array<float, 6> U{};
+    if (gaussian) {
+      std::transform(arr_cov.begin(), arr_cov.end(), U.begin(),
+          [i](const cif_array* arr) { return arr->as_f(i); });
+    }
+
+    if (I.DiscreteFlag || !merged_state || merged_state == state) {
+      atm = natom++;
+      auto& ai = *I.AtomInfo.check(atm);
+      ai.rank = atm;
+      ai.id = id_offset + arr_id->as_i(i, i + 1);
+      ai.elem[0] = 'C';
+      ai.name = LexIdx(G, gaussian ? IHM_GAUSSIAN_NAME : IHM_BEAD_NAME);
+      ai.segi = LexIdx(G, asym_id);
+
+      auto const auth = auth_residues.find({asym_id, begin});
+      if (auth != auth_residues.end()) {
+        ai.chain = LexIdx(G, auth->second.chain.c_str());
+        ai.resv = auth->second.resv;
+        ai.setInscode(auth->second.inscode);
+      } else {
+        ai.chain = LexIdx(G, asym_id);
+        ai.resv = begin;
+      }
+
+      const char* resn = IHM_MULTI_RESIDUE_BEAD_RESN;
+      if (begin == end) {
+        auto const seq = sequences.find(arr_entity_id->as_s(i));
+        resn = seq != sequences.end() ? seq->second.get(begin) : nullptr;
+        resn = resn ? resn : "UNK";
+      }
+      ai.resn = LexIdx(G, resn);
+
+      if (gaussian) {
+        if (U != std::array<float, 6>{}) {
+          std::copy(U.begin(), U.end(), ai.get_anisou());
+        }
+        ai.q = arr_weight->as_f(i, 1.f);
+        ai.vdw = std::sqrt((U[0] + U[1] + U[2]) * 5.f / 3.f);
+        ai.visRep = cRepEllipsoidBit;
+      } else {
+        ai.b = arr_rmsf->as_d(i);
+        ai.q = 1.0f;
+        ai.vdw = arr_radius->as_f(i);
+        ai.visRep = cRepSphereBit;
+      }
+      ai.flags = cAtomFlag_inorganic; // suppress auto_show_classified
+      AtomInfoAssignParameters(G, &ai);
+      AtomInfoAssignColors(G, &ai);
+      AtomInfoSetEntityId(G, &ai, arr_entity_id->as_s(i));
+      PropertySet(G, &ai, "seq_id_begin", begin);
+      PropertySet(G, &ai, "seq_id_end", end);
+    }
+    merged_state = state;
+    spans.push_back({asym_id, state, begin, end, atm});
+
+    if (I.NCSet < state) {
+      I.CSet.resize(state);
+      I.NCSet = state;
+    }
+    auto*& cset = I.CSet[state - 1];
+    if (!cset) {
+      cset = CoordSetNew(G);
+      cset->Obj = &I;
+    }
+    int const idx = cset->NIndex;
+    cset->setNIndex(idx + 1);
+    float* coord = cset->coordPtr(idx);
+    coord[0] = arr_x->as_f(i);
+    coord[1] = arr_y->as_f(i);
+    coord[2] = arr_z->as_f(i);
+    cset->IdxToAtm[idx] = atm;
+
+    if (gaussian) {
+      gaussian_rows.emplace_back(cset, idx, U);
+    }
+  }
+
+  I.AtomInfo.resize(natom);
+  I.NAtom = natom;
+  I.updateAtmToIdx();
+  set_ihm_gaussian_state_anisou(gaussian_rows);
+  return true;
+}
+
+/**
+ * Append the sphere and Gaussian beads of IHM coarse-grained models (see
+ * read_ihm_obj_site), bond sequence neighbors, and set the Gaussian contour.
+ * @return False if there are no beads or a model id is invalid
+ */
+static bool read_ihm_beads(PyMOLGlobals* G, const pymol::cif_data& data,
+    ObjectMolecule& I, const CifContentInfo& info,
+    ModelStateMapper& model_to_state)
+{
+  std::vector<IhmBeadSpan> spans;
+  bool ok = read_ihm_obj_site(G, data, I, info, model_to_state, false, spans);
+  if (read_ihm_obj_site(G, data, I, info, model_to_state, true, spans)) {
+    SettingSet(G, I.Setting, cSetting_ellipsoid_probability,
+        IHM_GAUSSIAN_ELLIPSOID_PROBABILITY);
+    ok = true;
+  }
+  bond_adjacent_beads(I, spans);
+  return ok;
+}
+
 /**
  * Create a new (multi-state) object-molecule from datablock
  */
@@ -2142,6 +2586,9 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
 
   // title "echo tag"
   const char * title = datablock->get_opt("_struct.title")->as_s();
+  if (!title[0]) {
+    title = datablock->get_opt("_entity.pdbx_description")->as_s();
+  }
   if (!quiet && title[0] &&
       strstr(SettingGetGlobal_s(G, cSetting_pdb_echo_tags), "TITLE")) {
     PRINTFB(G, FB_ObjectMolecule, FB_Details)
@@ -2158,9 +2605,31 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   ObjectMolecule * I = new ObjectMolecule(G, (discrete > 0));
   I->Color = AtomInfoUpdateAutoColor(G);
 
+  ModelStateMapper model_to_state(
+      !SettingGetGlobal_i(G, cSetting_pdb_honor_model_number));
+  seed_ihm_model_states(*datablock, model_to_state);
+
+  // IHM coarse-grained beads, appended after _atom_site bonding below
+  bool const has_beads =
+      datablock->get_arr("_ihm_sphere_obj_site.cartn_x") ||
+      datablock->get_arr("_ihm_gaussian_obj_site.mean_cartn_x");
+  for (auto* key :
+      {"_ihm_sphere_obj_site.asym_id", "_ihm_gaussian_obj_site.asym_id"}) {
+    if (auto* arr = datablock->get_arr(key)) {
+      for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+        info.bead_asym_ids.insert(arr->as_s(i));
+      }
+    }
+  }
+
   // read coordsets from datablock
-  if ((csets = read_atom_site(
-           G, datablock, &I->AtomInfo, info, I->DiscreteFlag, quiet))) {
+  csets = read_atom_site(
+      G, datablock, &I->AtomInfo, info, model_to_state, I->DiscreteFlag, quiet);
+  bool const has_atom_site = csets;
+  if (has_atom_site) {
+    // plddt
+    read_ma_qa_metric_local(G, datablock, I->AtomInfo);
+
     // anisou
     read_atom_site_aniso(G, datablock, I->AtomInfo);
 
@@ -2180,6 +2649,10 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
     }
   } else if ((csets = read_chem_comp_atom_model(G, datablock, &I->AtomInfo))) {
     info.type = CIF_CHEM_COMP;
+  } else if (has_beads) {
+    info.type = CIF_MMCIF;
+    I->AtomInfo.resize(0); // drop the constructor's preallocation
+    csets = VLACalloc(CoordSet*, 0);
   } else {
     DeleteP(I);
     return nullptr;
@@ -2292,6 +2765,18 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
     }
   }
 
+  // after bonding, so that distance-based bonding skips the beads
+  if (has_beads && read_ihm_beads(G, *datablock, *I, info, model_to_state)) {
+    if (!SettingGetGlobal_b(G, cSetting_retain_order)) {
+      ObjectMoleculeSort(I);
+    }
+    for (int a = 0; !cset && a < I->NCSet; ++a) {
+      cset = I->CSet[a];
+    }
+  }
+
+  read_ihm_state_titles(*datablock, *I, model_to_state);
+
   // assemblies
   if (cset && !info.chains_filter.empty()) {
     PRINTFB(G, FB_Executive, FB_Details)
@@ -2311,21 +2796,14 @@ ObjectMolecule *ObjectMoleculeReadCifData(PyMOLGlobals * G,
   ObjectMoleculeAutoDisableAtomNameWildcard(I);
 
   // hetatm classification if `group_PDB` record missing
-  if (info.type == CIF_MMCIF && !datablock->get_arr("_atom_site.group_pdb")) {
+  if (info.type == CIF_MMCIF && has_atom_site &&
+      !datablock->get_arr("_atom_site.group_pdb")) {
     I->need_hetatm_classification = true;
   }
 
   return I;
 }
 
-/**
- * @brief Structure to hold reciprocal space parameters
- */
-struct ReciprocalSpaceParams {
-  glm::vec3 abc{};
-  glm::vec3 angles{};
-  float volume{};
-};
 
 /**
  * @brief Calculate the reciprocal space parameters for a given crystal
@@ -2394,15 +2872,6 @@ float CalculateReciprocalSpaceDistanceSquared(
           2 * k * l * b_star * c_star * cos_alpha_star);
 }
 
-/**
- * @brief Structure to hold reflection information
- */
-struct ReflectionInfo {
-  glm::ivec3 hkl{};
-  float fwt{};
-  float phwt{};
-  float fom{};
-};
 
 /**
  * @brief Class to handle the reflection data from a CIF data block
@@ -2531,7 +3000,7 @@ static void PrintReciprocalGridStatistics(
  * @param map The map to analyze
  */
 static void PrintRawMapStatistics(
-    const ReflnBlock& refln_block, const CFieldTyped<float>& map)
+    const std::vector<ReflectionInfo>& reflections, const CFieldTyped<float>& map)
 {
   double sum_scaled_rho = 0.0;
   double sum_sq_scaled_rho = 0.0;
@@ -2573,11 +3042,10 @@ static void PrintRawMapStatistics(
 
   float max_fwt = 0.0;
   glm::ivec3 hkl_strong{};
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (refl_info && refl_info->fwt > max_fwt) {
-      max_fwt = refl_info->fwt;
-      hkl_strong = refl_info->hkl;
+  for (const auto& refl : reflections) {
+    if (refl.fwt > max_fwt) {
+      max_fwt = refl.fwt;
+      hkl_strong = refl.hkl;
     }
   }
   std::cout << "Strongest reflection: F(" << hkl_strong.x << "," << hkl_strong.y
@@ -2923,44 +3391,6 @@ ObjectMapState ObjectMapStateFromField(PyMOLGlobals* G,
 }
 
 /**
- * @brief Find the optimal grid size for the FFT
- * @param refln_block The reflection block containing reflection data
- * @param reciprocal_space_params The parameters for reciprocal space
- * @return The optimal grid size as a glm::ivec3
- */
-glm::ivec3 FindOptimalGridSize(const ReflnBlock& refln_block,
-    const ReciprocalSpaceParams& reciprocal_space_params)
-{
-  std::array<int, 3> dimensions{};
-  float inv_dist_sq{};
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (!refl_info) {
-      continue;
-    }
-
-    auto cand_inv_dist_sq = CalculateReciprocalSpaceDistanceSquared(
-        reciprocal_space_params, refl_info->hkl);
-    inv_dist_sq = std::max(inv_dist_sq, cand_inv_dist_sq);
-  }
-  double inv_dist = std::sqrt(inv_dist_sq);
-  // Nyquist
-  double nyquist_sampling_rate = 2.0; // Perhaps make into a setting?
-  glm::dvec3 cell_size{};
-  for (int i = 0; i < 3; ++i) {
-    cell_size[i] = std::max(cell_size[i],
-        nyquist_sampling_rate * inv_dist / reciprocal_space_params.abc[i]);
-  }
-
-  glm::ivec3 grid_size{};
-  for (int i = 0; i < 3; ++i) {
-    auto round_up = static_cast<int>(std::ceil(cell_size[i]));
-    grid_size[i] = pocketfft::detail::util::good_size_real(round_up);
-  }
-  return grid_size;
-}
-
-/**
  * @brief Calculate the phase shift for a given HKL and symmetry operation
  * @param hkl_in The input HKL indices
  * @param sym_op_T_3x1 The symmetry operation translation vector
@@ -3036,14 +3466,6 @@ static CFieldTyped<float> NormalizeComplexMapToFloat(PyMOLGlobals* G,
   }
   return map;
 }
-
-/**
- * @brief Structure to hold symmetry matrices in GLM format
- */
-struct SymMatsGLM {
-  glm::mat3 rot;
-  glm::vec3 trans;
-};
 
 /**
  * @brief Calculate the symmetry matrices in GLM format.
@@ -3232,19 +3654,42 @@ static void PerformFastFourierTransformInPlace(
       flat_grid, flat_grid, norm);
 }
 
+
 /**
- * @brief Fourier transform structure factors to a map.
- * @param symmetry The symmetry object.
- * @param refln_block The reflection block containing reflection data.
- * @param reciprocal_space_params The parameters for reciprocal space.
- * @return A CFieldTyped<float> object representing the Fourier transformed map.
+ * @brief Find optimal grid size from a vector of reflections
  */
-CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
-    const CSymmetry& symmetry,
-    const ReflnBlock& refln_block,
+static glm::ivec3 FindOptimalGridSize(
+    const std::vector<ReflectionInfo>& reflections,
     const ReciprocalSpaceParams& reciprocal_space_params)
 {
-  auto shape = FindOptimalGridSize(refln_block, reciprocal_space_params);
+  float inv_dist_sq{};
+  for (const auto& refl : reflections) {
+    auto cand_inv_dist_sq = CalculateReciprocalSpaceDistanceSquared(
+        reciprocal_space_params, refl.hkl);
+    inv_dist_sq = std::max(inv_dist_sq, cand_inv_dist_sq);
+  }
+  double inv_dist = std::sqrt(inv_dist_sq);
+  double nyquist_sampling_rate = 2.0;
+  glm::dvec3 cell_size{};
+  for (int i = 0; i < 3; ++i) {
+    cell_size[i] =
+        nyquist_sampling_rate * inv_dist / reciprocal_space_params.abc[i];
+  }
+
+  glm::ivec3 grid_size{};
+  for (int i = 0; i < 3; ++i) {
+    auto round_up = static_cast<int>(std::ceil(cell_size[i]));
+    grid_size[i] = pocketfft::detail::util::good_size_real(round_up);
+  }
+  return grid_size;
+}
+
+CFieldTyped<float> FourierTransformReflectionsToMap(PyMOLGlobals* G,
+    const CSymmetry& symmetry,
+    const std::vector<ReflectionInfo>& reflections,
+    const ReciprocalSpaceParams& reciprocal_space_params)
+{
+  auto shape = FindOptimalGridSize(reflections, reciprocal_space_params);
   CFieldTyped<std::complex<float>> recip_grid(glm::value_ptr(shape), 3);
 
   auto recip_1D_total_elements = shape[0] * shape[1] * shape[2];
@@ -3254,30 +3699,19 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
 
   auto sym_matrices = CalculateSymMatricesGLM(symmetry);
 
-  for (std::size_t i = 0; i < refln_block.size(); ++i) {
-    auto refl_info = refln_block.getReflectionInfo(i);
-    if (!refl_info) {
-      continue;
-    }
-
-    auto hkl_orig = refl_info->hkl;
-    auto f_amp_raw = refl_info->fwt;
-    auto ph_deg_orig = refl_info->phwt;
-    auto fom_val = refl_info->fom;
-
-    auto f_amp_weighted = f_amp_raw * fom_val;
+  for (const auto& refl : reflections) {
+    auto f_amp_weighted = refl.fwt * refl.fom;
     if (f_amp_weighted == 0.0f &&
-        !(hkl_orig.x == 0 && hkl_orig.y == 0 &&
-            hkl_orig.z == 0)) { // Skip zero amplitude reflections unless F000
+        !(refl.hkl.x == 0 && refl.hkl.y == 0 && refl.hkl.z == 0)) {
       continue;
     }
 
-    auto phase_rad_orig = glm::radians(ph_deg_orig);
+    auto phase_rad = glm::radians(refl.phwt);
 
-    ApplySymMatricesToReflections(
-        sym_matrices, hkl_orig, shape, f_amp_weighted, phase_rad_orig,
-        recip_1D_total_elements, flat_recip_data, is_grid_point_set);
-  } // End loop over reflections from CIF
+    ApplySymMatricesToReflections(sym_matrices, refl.hkl, shape,
+        f_amp_weighted, phase_rad, recip_1D_total_elements, flat_recip_data,
+        is_grid_point_set);
+  }
 
   for (std::size_t h_idx = 0; h_idx < shape[0]; ++h_idx) {
     for (std::size_t k_idx = 0; k_idx < shape[1]; ++k_idx) {
@@ -3285,8 +3719,9 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
         auto flat_idx_hkl =
             HKLToFlatIndex(glm::ivec3(h_idx, k_idx, l_idx), shape);
         if (is_grid_point_set[flat_idx_hkl]) {
-          AddFriedelMate(glm::ivec3(h_idx, k_idx, l_idx), recip_1D_total_elements,
-              shape, flat_recip_data, is_grid_point_set);
+          AddFriedelMate(glm::ivec3(h_idx, k_idx, l_idx),
+              recip_1D_total_elements, shape, flat_recip_data,
+              is_grid_point_set);
         }
       }
     }
@@ -3296,7 +3731,7 @@ CFieldTyped<float> FourierTransformStructureFactorsToMap(PyMOLGlobals* G,
   auto map = NormalizeComplexMapToFloat(G, reciprocal_space_params, recip_grid);
 #ifdef TRACE
   PrintReciprocalGridStatistics(recip_grid);
-  PrintRawMapStatistics(refln_block, map);
+  PrintRawMapStatistics(reflections, map);
 #endif // TRACE
   return map;
 }
@@ -3317,14 +3752,23 @@ pymol::Result<ObjectMap*> ObjectMapReadCifStr(
   I->TTTFlag = false;
 
   ReflnBlock refln_block(datablock);
+  std::vector<ReflectionInfo> reflections;
+  reflections.reserve(refln_block.size());
+  for (std::size_t i = 0; i < refln_block.size(); ++i) {
+    auto refl_info = refln_block.getReflectionInfo(i);
+    if (refl_info) {
+      reflections.push_back(refl_info.result());
+    }
+  }
+
   std::unique_ptr<CSymmetry> sym(read_symmetry(G, &datablock));
   if (!sym) {
     return pymol::make_error("CIF reflection data missing symmetry/cell parameters");
   }
 
   auto reciprocal_space_params = CalculateReciprocalSpaceParam(sym->Crystal);
-  auto map = FourierTransformStructureFactorsToMap(
-      G, *sym, refln_block, reciprocal_space_params);
+  auto map = FourierTransformReflectionsToMap(
+      G, *sym, reflections, reciprocal_space_params);
 
   I->State.push_back(ObjectMapStateFromField(G, map, std::move(sym)));
   ObjectMapUpdateExtents(I.get());

@@ -499,7 +499,8 @@ struct MoleculeExporterPDB : public MoleculeExporter {
     writeTER(m_iter.getAtomInfo());
 
     CoordSetAtomToPDBStrVLA(G, &m_buffer, &m_offset, m_iter.getAtomInfo(),
-        m_coord, getTmpID() - 1, &m_pdb_info, m_mat_full.ptr);
+        m_iter.cs->getAnisou(m_iter.getIdx()), m_coord, getTmpID() - 1,
+        &m_pdb_info, m_mat_full.ptr);
   }
 
   void writeBonds() override {
@@ -620,6 +621,21 @@ struct MoleculeExporterPQR: public MoleculeExporterPDB {
 
 // ---------------------------------------------------------------------------------- //
 
+/**
+ * mmCIF entity ID of an atom: the `entity_id` property if set, otherwise
+ * `custom`. Empty string if neither is set.
+ * @param buf Storage for the property value, must outlive the return value
+ */
+static const char* getEntityId(
+    PyMOLGlobals* G, const AtomInfoType* ai, char (&buf)[16])
+{
+  if (ai->prop_id) {
+    if (auto entity_id = PropertyGetAsString(G, ai->prop_id, "entity_id", buf))
+      return entity_id;
+  }
+  return LexStr(G, ai->custom);
+}
+
 struct MoleculeExporterCIF : public MoleculeExporter {
   const char* m_molecule_name = "multi";
   CifDataValueFormatter cifrepr;
@@ -707,16 +723,8 @@ struct MoleculeExporterCIF : public MoleculeExporter {
 
   void writeAtom() override {
     const AtomInfoType * ai = m_iter.getAtomInfo();
-    const char * entity_id = nullptr;
-
     char entity_id_buf[16];
-    if (ai->prop_id) {
-      entity_id = PropertyGetAsString(G, ai->prop_id, "entity_id", entity_id_buf);
-    }
-
-    if (!entity_id) {
-      entity_id = LexStr(G, ai->custom);
-    }
+    const char* entity_id = getEntityId(G, ai, entity_id_buf);
 
     m_offset += VLAprintf(m_buffer, m_offset,
         "%-6s %-3d %s %-3s " // type .. name
@@ -1378,9 +1386,9 @@ struct MoleculeExporterMAE : public MoleculeExporter {
 
     // ANISOU
     if (m_has_anisou) {
-      if (ai->has_anisou()) {
+      if (auto const* U = m_iter.cs->getAnisou(m_iter.getIdx())) {
         float anisou[6];
-        std::copy_n(ai->get_anisou(), 6, anisou);
+        std::copy_n(U, 6, anisou);
 
         if (m_mat_full.ptr) {
           RotateU(m_mat_full.ptr, anisou);
@@ -1659,6 +1667,8 @@ class MoleculeExporterBCIF : public MoleculeExporter {
     std::vector<std::string> auth_chain_ids;
     std::vector<std::int32_t> model_nums;
     std::vector<std::string> group_pdb;
+    std::vector<double> cell; // a, b, c, alpha, beta, gamma; empty if none
+    std::string space_group;
   };
 
   DatablockData m_currDB;
@@ -1681,15 +1691,10 @@ class MoleculeExporterBCIF : public MoleculeExporter {
   template<typename T>
   pymol::cif::DataTypes getDataType() const noexcept;
 
-  // Add a column with ByteArray encoding
+  // Encode typed array as BinaryCIF EncodedData with ByteArray encoding
   template <typename T>
-  msgpack::object encodeColumn(
-      const std::string& name, const std::vector<T>& data, msgpack::zone& zone)
+  msgpack::object encodeData(const std::vector<T>& data, msgpack::zone& zone)
   {
-    std::unordered_map<std::string, msgpack::object> column;
-    m_string_buffers.push_back(name);
-    column["name"] = msgpack::object(m_string_buffers.back(), zone);
-
     std::unordered_map<std::string, msgpack::object> columnData;
     m_binary_buffers.push_back(encodeByteArray(data));
     columnData["data"] = msgpack::object(m_binary_buffers.back(), zone);
@@ -1703,17 +1708,41 @@ class MoleculeExporterBCIF : public MoleculeExporter {
     encodingArray.push_back(encoding);
 
     columnData["encoding"] = msgpack::object(encodingArray, zone);
-    column["data"] = msgpack::object(columnData, zone);
-
-    return msgpack::object(column, zone);
+    return msgpack::object(columnData, zone);
   }
 
-  msgpack::object encodeStringColumn(const std::string& name,
-      const std::vector<std::string>& data, msgpack::zone& zone)
+  // Add a column with ByteArray encoding
+  template <typename T>
+  msgpack::object encodeColumn(
+      const std::string& name, const std::vector<T>& data, msgpack::zone& zone)
   {
     std::unordered_map<std::string, msgpack::object> column;
     m_string_buffers.push_back(name);
     column["name"] = msgpack::object(m_string_buffers.back(), zone);
+    column["data"] = encodeData(data, zone);
+    return msgpack::object(column, zone);
+  }
+
+  /**
+   * Add a string column with StringArray encoding.
+   * @param missing If non-zero, empty strings are flagged in the column mask
+   * with this value (1 = inapplicable '.', 2 = unknown '?')
+   */
+  msgpack::object encodeStringColumn(const std::string& name,
+      const std::vector<std::string>& data, msgpack::zone& zone,
+      std::uint8_t missing = 0)
+  {
+    std::unordered_map<std::string, msgpack::object> column;
+    m_string_buffers.push_back(name);
+    column["name"] = msgpack::object(m_string_buffers.back(), zone);
+
+    if (missing && std::any_of(data.begin(), data.end(),
+                       [](const auto& s) { return s.empty(); })) {
+      std::vector<std::uint8_t> mask(data.size());
+      std::transform(data.begin(), data.end(), mask.begin(),
+          [missing](const auto& s) { return s.empty() ? missing : 0; });
+      column["mask"] = encodeData(mask, zone);
+    }
 
     std::unordered_map<std::string, msgpack::object> columnData;
 
@@ -1782,32 +1811,56 @@ class MoleculeExporterBCIF : public MoleculeExporter {
     columns.push_back(encodeColumn("id", db.atom_ids, zone));
     columns.push_back(encodeStringColumn("type_symbol", db.elements, zone));
     columns.push_back(encodeStringColumn("label_atom_id", db.atom_names, zone));
-    columns.push_back(encodeStringColumn("label_alt_id", db.alt_ids, zone));
+    columns.push_back(encodeStringColumn("label_alt_id", db.alt_ids, zone, 1));
     columns.push_back(encodeStringColumn("label_comp_id", db.residue_names, zone));
-    columns.push_back(encodeStringColumn("label_asym_id", db.chain_ids, zone));
-    columns.push_back(encodeStringColumn("label_entity_id", db.entity_ids, zone));
+    columns.push_back(encodeStringColumn("label_asym_id", db.chain_ids, zone, 1));
+    columns.push_back(encodeStringColumn("label_entity_id", db.entity_ids, zone, 1));
     columns.push_back(encodeColumn("label_seq_id", db.residue_numbers, zone));
-    columns.push_back(encodeStringColumn("pdbx_PDB_ins_code", db.ins_codes, zone));
+    columns.push_back(encodeStringColumn("pdbx_PDB_ins_code", db.ins_codes, zone, 2));
     columns.push_back(encodeColumn("Cartn_x", db.x_coords, zone));
     columns.push_back(encodeColumn("Cartn_y", db.y_coords, zone));
     columns.push_back(encodeColumn("Cartn_z", db.z_coords, zone));
     columns.push_back(encodeColumn("occupancy", db.occupancies, zone));
     columns.push_back(encodeColumn("B_iso_or_equiv", db.b_factors, zone));
     columns.push_back(encodeColumn("pdbx_formal_charge", db.formal_charges, zone));
-    columns.push_back(encodeStringColumn("auth_asym_id", db.auth_chain_ids, zone));
+    columns.push_back(encodeStringColumn("auth_asym_id", db.auth_chain_ids, zone, 1));
     columns.push_back(encodeColumn("pdbx_PDB_model_num", db.model_nums, zone));
     // clang-format on
 
-    std::unordered_map<std::string, msgpack::object> atom_site_category;
-    m_string_buffers.push_back(std::string("_atom_site"));
-    atom_site_category["name"] =
-        msgpack::object(m_string_buffers.back(), zone);
-    atom_site_category["rowCount"] =
-        msgpack::object(static_cast<int>(db.atom_ids.size()), zone);
-    atom_site_category["columns"] = msgpack::object(columns, zone);
-
     std::vector<msgpack::object> categories;
-    categories.push_back(msgpack::object(atom_site_category, zone));
+
+    auto addCategory = [&](const char* name, int rowCount,
+                           const std::vector<msgpack::object>& cols) {
+      std::unordered_map<std::string, msgpack::object> category;
+      m_string_buffers.push_back(std::string(name));
+      category["name"] = msgpack::object(m_string_buffers.back(), zone);
+      category["rowCount"] = msgpack::object(rowCount, zone);
+      category["columns"] = msgpack::object(cols, zone);
+      categories.push_back(msgpack::object(category, zone));
+    };
+
+    addCategory("_atom_site", static_cast<int>(db.atom_ids.size()), columns);
+
+    if (!db.cell.empty()) {
+      const std::vector<std::string> entry_id{db.header};
+      const char* cell_names[] = {"length_a", "length_b", "length_c",
+          "angle_alpha", "angle_beta", "angle_gamma"};
+
+      std::vector<msgpack::object> cell_columns;
+      cell_columns.push_back(encodeStringColumn("entry_id", entry_id, zone));
+      for (int i = 0; i < 6; ++i) {
+        cell_columns.push_back(encodeColumn(
+            cell_names[i], std::vector<double>{db.cell[i]}, zone));
+      }
+      addCategory("_cell", 1, cell_columns);
+
+      std::vector<msgpack::object> symmetry_columns;
+      symmetry_columns.push_back(
+          encodeStringColumn("entry_id", entry_id, zone));
+      symmetry_columns.push_back(encodeStringColumn("space_group_name_H-M",
+          std::vector<std::string>{db.space_group}, zone, 1));
+      addCategory("_symmetry", 1, symmetry_columns);
+    }
 
     std::unordered_map<std::string, msgpack::object> datablock;
     m_string_buffers.push_back(db.header);
@@ -1842,6 +1895,13 @@ public:
       m_currDB.header = "pymol";
       break;
     }
+
+    if (const auto* sym = m_iter.cs->getSymmetry()) {
+      const auto* dim = sym->Crystal.dims();
+      const auto* angle = sym->Crystal.angles();
+      m_currDB.cell = {dim[0], dim[1], dim[2], angle[0], angle[1], angle[2]};
+      m_currDB.space_group = sym->spaceGroup();
+    }
   }
 
   void writeAtom() override
@@ -1851,19 +1911,20 @@ public:
     m_currDB.atom_ids.push_back(getTmpID());
     m_currDB.elements.push_back(ai->elem);
     m_currDB.atom_names.push_back(ai->name ? LexStr(G, ai->name) : "");
-    m_currDB.alt_ids.push_back(ai->alt[0] ? std::string(1, ai->alt[0]) : ".");
+    char entity_id_buf[16];
+    m_currDB.alt_ids.push_back(ai->alt);
     m_currDB.residue_names.push_back(ai->resn ? LexStr(G, ai->resn) : "");
-    m_currDB.chain_ids.push_back(ai->segi ? LexStr(G, ai->segi) : ".");
-    m_currDB.entity_ids.push_back(ai->custom ? LexStr(G, ai->custom) : ".");
+    m_currDB.chain_ids.push_back(LexStr(G, ai->segi));
+    m_currDB.entity_ids.push_back(getEntityId(G, ai, entity_id_buf));
     m_currDB.residue_numbers.push_back(ai->resv);
-    m_currDB.ins_codes.push_back(ai->inscode ? std::string(1, ai->inscode) : "?");
+    m_currDB.ins_codes.push_back(ai->inscode ? std::string(1, ai->inscode) : "");
     m_currDB.x_coords.push_back(m_coord[0]);
     m_currDB.y_coords.push_back(m_coord[1]);
     m_currDB.z_coords.push_back(m_coord[2]);
     m_currDB.occupancies.push_back(ai->q);
     m_currDB.b_factors.push_back(ai->b);
     m_currDB.formal_charges.push_back(ai->formalCharge);
-    m_currDB.auth_chain_ids.push_back(ai->chain ? LexStr(G, ai->chain) : ".");
+    m_currDB.auth_chain_ids.push_back(LexStr(G, ai->chain));
     m_currDB.model_nums.push_back(m_iter.state + 1);
     m_currDB.group_pdb.push_back(ai->hetatm ? "HETATM" : "ATOM");
   }
@@ -1910,6 +1971,13 @@ pymol::cif::DataTypes
 MoleculeExporterBCIF::getDataType<std::int32_t>() const noexcept
 {
   return pymol::cif::DataTypes::Int32;
+}
+
+template <>
+pymol::cif::DataTypes
+MoleculeExporterBCIF::getDataType<std::uint8_t>() const noexcept
+{
+  return pymol::cif::DataTypes::UInt8;
 }
 
 template <>
@@ -1989,6 +2057,9 @@ pymol::vla<char> MoleculeExporterGetStr(PyMOLGlobals * G,
     exporter.reset(new MoleculeExporterMAE);
   } else if (strcmp(format, "mmtf") == 0) {
 #ifndef _PYMOL_NO_MSGPACKC
+    PRINTFB(G, FB_ObjectMolecule, FB_Warnings)
+      " Warning: MMTF export is deprecated and will be removed,"
+      " use BinaryCIF (bcif) instead.\n" ENDFB(G);
     exporter.reset(new MoleculeExporterMMTF);
 #else
     PRINTFB(G, FB_ObjectMolecule, FB_Errors)
@@ -2149,8 +2220,8 @@ protected:
   }
 
   void writeAtom() override {
-    PyObject *atom = CoordSetAtomToChemPyAtom(G,
-        m_iter.getAtomInfo(), m_iter.obj, m_coord, getRefPtr(),
+    PyObject* atom = CoordSetAtomToChemPyAtom(G, m_iter.getAtomInfo(),
+        m_iter.cs->getAnisou(m_iter.getIdx()), m_iter.obj, m_coord, getRefPtr(),
         m_iter.getAtm(), m_mat_full.ptr);
 
     if (atom) {

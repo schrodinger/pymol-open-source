@@ -7,7 +7,9 @@ import threading
 import traceback
 
 import _thread as thread
+import posixpath
 import urllib.request as urllib2
+import urllib.parse as urlparse
 
 import re
 import time
@@ -274,7 +276,18 @@ def _copy_image(_self=cmd,quiet=1):
     raise NotImplementedError
 
 
-# loading
+def parse_relative_url(url: str) -> str:
+    """
+    Normalizes the path component of the URL to eliminate
+    any relative path segments (like "..").
+    :url str: The URL to be parsed.
+    """
+    parsed_url = urlparse.urlparse(url)
+    clean_path = posixpath.normpath(parsed_url.path)
+    url_parts = (parsed_url.scheme, parsed_url.netloc, clean_path,
+                parsed_url.params, parsed_url.query, parsed_url.fragment)
+    return urlparse.urlunparse(url_parts)
+
 
 def file_read(finfo, _self=cmd):
     '''
@@ -287,6 +300,8 @@ def file_read(finfo, _self=cmd):
         if not is_string(finfo):
             handle = finfo
         elif '://' in finfo:
+            if ".." in finfo:
+                finfo = parse_relative_url(finfo)
             req = urllib2.Request(finfo,
                     headers={'User-Agent': 'PyMOL/' + _self.get_version()[0]})
             handle = urllib2.urlopen(req)
@@ -519,6 +534,11 @@ def _quit(code=0, _self=cmd):
     _self.interrupt()
     try:
         _self.lock(_self)
+        # The interrupt was only meant to abort work running in another
+        # thread, which is finished now that we hold the lock. Clear it, in
+        # case quitting gets refused (no_quit), so it doesn't stick around
+        # and abort subsequent commands.
+        _cmd.interrupt(_self._COb, 0)
         try: # flush and close log if possible to avoid threading exception
             if pymol._log_file is not None:
                 try:

@@ -976,6 +976,14 @@ CGO *CGOOptimizeSpheresToVBONonIndexed(const CGO * I, int est=0, bool addshaders
 #define CGOOptimizeSpheresToVBONonIndexedNoShader(I, est) CGOOptimizeSpheresToVBONonIndexed(I, est, false, nullptr)
 
 /**
+ * @brief Converts CGO_ELLIPSOID ops into analytic impostors for OpenGL.
+ * @param I CGO with CGO_ELLIPSOID ops (may be nullptr)
+ * @return optimized CGO, or nullptr when the caller needs the triangle mesh
+ * (no GL ellipsoid shader, or no ellipsoids)
+ */
+CGO* CGOOptimizeEllipsoidsToVBONonIndexed(const CGO* I);
+
+/**
  * Creates a VBO-based Bezier CGO.
  * @param cgo CGO that contains raw Bezier CGOs
  * @return optimized (VBO-based) bezier CGOs

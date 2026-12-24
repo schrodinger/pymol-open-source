@@ -15,6 +15,7 @@ Z* -------------------------------------------------------------------
 */
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 
 #include"os_predef.h"
@@ -82,15 +83,9 @@ double UtilGetSeconds(PyMOLGlobals *G)
  */
 double UtilGetSecondsEpoch()
 {
-#ifndef _WIN32
-  struct timeval tv;
-  gettimeofday(&tv,NULL);
-  return tv.tv_sec + (tv.tv_usec / 1e6);
-#else
-   struct __timeb64 timebuffer;
-   _ftime64( &timebuffer );
-   return timebuffer.time + (timebuffer.millitm / 1e3);
-#endif
+  return std::chrono::duration<double>(
+      std::chrono::system_clock::now().time_since_epoch())
+      .count();
 }
 
 char *UtilConcat(char *where,const char *what)

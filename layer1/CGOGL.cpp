@@ -683,8 +683,14 @@ static void CGO_gl_draw_sphere_buffers(CCGORenderer* I, CGO_op_data pc)
   CShaderPrg* shaderPrg;
   int pickable = 0;
 
-  shaderPrg = I->G->ShaderMgr->Get_DefaultSphereShader(
-      I->info ? I->info->pass : RenderPass::Antialias);
+  // Ellipsoid impostors reuse the sphere billboard draw (one pick color per
+  // primitive) under GL_ELLIPSOID_SHADER
+  auto* shaderMgr = I->G->ShaderMgr;
+  const auto pass = I->info ? I->info->pass : RenderPass::Antialias;
+  auto* ellipsoidPrg = shaderMgr->GetShaderPrg("ellipsoid", 0, pass);
+  shaderPrg = ellipsoidPrg && shaderMgr->Get_Current_Shader() == ellipsoidPrg
+                  ? ellipsoidPrg
+                  : shaderMgr->Get_DefaultSphereShader(pass);
   if (!shaderPrg) {
     return;
   }
@@ -1509,6 +1515,10 @@ static void CGO_gl_enable(CCGORenderer* I, CGO_op_data pc)
         shaderMgr->Enable_DefaultSphereShader(
             I->info ? I->info->pass : RenderPass::Antialias);
         break;
+      case GL_ELLIPSOID_SHADER:
+        shaderMgr->Enable_EllipsoidShader(
+            I->info ? I->info->pass : RenderPass::Antialias);
+        break;
       case GL_RAMP_SHADER:
         shaderMgr->Enable_RampShader();
         break;
@@ -1602,6 +1612,7 @@ static void CGO_gl_disable(CCGORenderer* I, CGO_op_data pc)
     case GL_DEFAULT_SHADER:
     case GL_SURFACE_SHADER:
     case GL_SPHERE_SHADER:
+    case GL_ELLIPSOID_SHADER:
     case GL_TRILINES_SHADER:
     case GL_OIT_COPY_SHADER:
     case GL_LINE_SHADER:

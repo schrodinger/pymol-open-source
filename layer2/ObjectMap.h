@@ -146,6 +146,25 @@ ObjectMap* ObjectMapReadDXStr(PyMOLGlobals*, ObjectMap*, const char* MapStr,
 pymol::Result<ObjectMap*> ObjectMapReadCifStr(
     PyMOLGlobals* G, const pymol::cif_data& data_block);
 
+struct NamedMap {
+  std::string suffix; ///< Map name suffix (e.g. "2fofc"), empty if user-specified
+  ObjectMap* map{};
+};
+
+/**
+ * @brief Read an MTZ reflection file and return one or more ObjectMaps
+ * @param filename Path to the MTZ file
+ * @param amplitudes Amplitude column name (empty for auto-detect)
+ * @param phases Phase column name (empty for auto-detect)
+ * @param weights Weight/FOM column name (empty for none)
+ * @param quiet Suppress output
+ * @return Vector of named maps, or error
+ */
+pymol::Result<std::vector<NamedMap>> ObjectMapReadMTZ(PyMOLGlobals* G,
+    const std::string& filename, const std::string& amplitudes = {},
+    const std::string& phases = {}, const std::string& weights = {},
+    int quiet = 1);
+
 ObjectMap *ObjectMapLoadDXFile(PyMOLGlobals * G, ObjectMap * obj, const char *fname, int state,
                                int quiet);
 ObjectMap *ObjectMapLoadFLDFile(PyMOLGlobals * G, ObjectMap * obj, const char *fname, int state,

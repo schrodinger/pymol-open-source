@@ -77,6 +77,7 @@ Z* -------------------------------------------------------------------
 
 #include "MovieScene.h"
 #include "CifFile.h"
+#include "IhmCrossLinks.h"
 
 #include "MoleculeExporter.h"
 
@@ -1474,51 +1475,22 @@ static PyObject *CmdRampNew(PyObject * self, PyObject * args)
   return APIResult(G, result);
 }
 
-/* Synthesize a map from possibly weighted coefficients */
-/* See MapCalculate for the actual calculation */
-static PyObject * CmdMapGenerate(PyObject * self, PyObject * args)
+static PyObject* CmdLoadMTZ(PyObject* self, PyObject* args)
 {
-  PyMOLGlobals * G = nullptr;
-  int ok = false;
+  PyMOLGlobals* G = nullptr;
+  char *filename, *object_name, *amplitudes, *phases, *weights;
+  int quiet;
 
-  char * name, * reflection_file, * tempFile, * amplitudes, * phases, * weights, *space_group;
-  const char * cResult = nullptr;
-  int  quiet, zoom;
-  double reso_high, reso_low, cell[6];
+  API_SETUP_ARGS(G, self, args, "Osssssi", &self, &filename, &object_name,
+      &amplitudes, &phases, &weights, &quiet);
+  API_ASSERT(APIEnterNotModal(G));
 
+  auto result = ExecutiveLoadMTZ(
+      G, filename, object_name, amplitudes, phases, weights, quiet);
 
-  ok = PyArg_ParseTuple(args, "Ossssszddsddddddii", &self, &name, &reflection_file, &tempFile,
-			&amplitudes, &phases, &weights, &reso_low, &reso_high,
-			&space_group, &cell[0], &cell[1], &cell[2], &cell[3], &cell[4],
-			&cell[5],&quiet, &zoom);
+  APIExit(G);
 
-  if(ok) {
-    API_SETUP_PYMOL_GLOBALS;
-    ok = (G != nullptr);
-  } else {
-    API_HANDLE_ERROR;
-  }
-
-  if (ok && (ok = APIEnterNotModal(G))) {
-
-    if (ok) {
-      PRINTFB(G, FB_CCmd, FB_Blather)
-	" Cmd-Update: Start ExecutiveMapGenerate."
-      ENDFB(G);
-
-      cResult = (const char*) ExecutiveMapGenerate(G, name, reflection_file, tempFile, 
-						   amplitudes, phases, weights, 
-						   reso_low, reso_high, 
-						   space_group, cell, quiet, zoom);
-
-      PRINTFB(G, FB_CCmd, FB_Blather)
-	" Cmd-Update: Finished ExecutiveMapGenerate."
-      ENDFB(G);
-    }
-    APIExit(G);
-  }
-
-  return APIAutoNone(Py_BuildValue("s", cResult));
+  return APIResult(G, result);
 }
 
 static PyObject *CmdMapNew(PyObject * self, PyObject * args)
@@ -1701,6 +1673,10 @@ static PyObject* CmdGetCapabilities(PyObject*, PyObject*)
 #ifdef _PYMOL_NUMPY
     // numpy support (cmd.get_coords, cmd.get_volume_field)
     PySet_Add(caps, PConvToPyObject("numpy"));
+#endif
+#ifdef _PYMOL_VISKORES
+    // Viskores isosurface generation (isosurface_algorithm=0)
+    PySet_Add(caps, PConvToPyObject("viskores"));
 #endif
     // object and atom level properties
     PySet_Add(caps, PConvToPyObject("properties"));
@@ -3069,6 +3045,34 @@ static PyObject *CmdSymExp(PyObject * self, PyObject * args)
     APIExit(G);
   }
   return APIResultOk(ok);
+}
+
+/**
+ * Show the cross-link restraints of an IHM entry on its model.
+ * Returns (restraints, restraints to pseudo sites, [[satisfied, violated,
+ * not modeled] per state]); the list is empty if no restraint is kept.
+ */
+static PyObject* CmdIhmCrossLinks(PyObject* self, PyObject* args)
+{
+  PyMOLGlobals* G = nullptr;
+  const char *name, *contents, *chain;
+  Py_ssize_t size;
+  API_SETUP_ARGS(
+      G, self, args, "Osy#s", &self, &name, &contents, &size, &chain);
+  API_ASSERT(APIEnterNotModal(G));
+  auto res = IhmShowCrossLinks(G, name,
+      std::string_view(contents, static_cast<std::size_t>(size)), chain);
+  APIExit(G);
+  if (!res) {
+    return APIFailure(G, res.error());
+  }
+  const auto& r = res.result();
+  std::vector<std::vector<int>> counts;
+  for (const auto& c : r.counts) {
+    counts.emplace_back(c.begin(), c.end());
+  }
+  return Py_BuildValue(
+      "iiN", r.restraints, r.pseudo_sites, PConvToPyObject(counts));
 }
 
 static PyObject *CmdSymmetryCopy(PyObject * self, PyObject * args)
@@ -4869,6 +4873,7 @@ static PyObject *CmdPNG(PyObject * self, PyObject * args)
             quiet, nullptr, withOverlay);
         result = bool(filename);
       } else if(!SceneGetCopyType(G)) {
+        SceneImageDrawScope forImage(G);
         ExecutiveDrawNow(G);      /* TODO STATUS */
       }
     }
@@ -6389,6 +6394,73 @@ ok_except1:
   return APIAutoNone(nullptr);
 }
 
+/**
+ * Experimental - SUBJECT TO CHANGE
+ *
+ * Python: cif_get_categories(contents: bytes, categories: list[str])
+ *     -> dict[str, dict[str, list[str]]]
+ *
+ * Read categories from CIF or BinaryCIF contents (BinaryCIF if they start
+ * with a msgpack map) without loading an object. Returns the categories that
+ * the first data block has, as lower case item name -> column of strings,
+ * with "" for '.' and '?'.
+ */
+static PyObject* CmdCifGetCategories(PyObject* self, PyObject* args)
+{
+  const char* contents = nullptr;
+  Py_ssize_t length = 0;
+  PyObject* py_categories = nullptr;
+  std::vector<std::string> categories;
+  if (!PyArg_ParseTuple(args, "y#O", &contents, &length, &py_categories)) {
+    return nullptr;
+  }
+  if (!PConvFromPyObject(nullptr, py_categories, categories)) {
+    PyErr_SetString(PyExc_TypeError, "categories must be a list of str");
+    return nullptr;
+  }
+
+  auto const first = length ? static_cast<unsigned char>(contents[0]) : 0;
+  bool const binary = (first & 0xF0) == 0x80 || first == 0xDE || first == 0xDF;
+  cif_file_with_error_capture cif;
+  bool ok = false;
+  try {
+    ok = binary ? cif.parse_bcif(contents, static_cast<size_t>(length))
+                : cif.parse_string(std::string(contents, length).c_str());
+  } catch (std::exception const& e) {
+    cif.m_error_msg = e.what();
+  }
+  if (!ok || cif.datablocks().empty()) {
+    PyErr_Format(P_CmdException, "invalid %s: %s", binary ? "BinaryCIF" : "CIF",
+        cif.m_error_msg.empty() ? "no data block" : cif.m_error_msg.c_str());
+    return nullptr;
+  }
+
+  auto const& block = cif.datablocks().begin()->second;
+  unique_PyObject_ptr result(PyDict_New());
+  for (auto& category : categories) {
+    std::transform(
+        category.begin(), category.end(), category.begin(), ::tolower);
+    auto const items = block.get_category(category);
+    if (items.empty()) {
+      continue;
+    }
+    unique_PyObject_ptr columns(PyDict_New());
+    for (auto const& [name, arr] : items) {
+      unique_PyObject_ptr column(PyList_New(arr->size()));
+      for (unsigned i = 0, n = arr->size(); i != n; ++i) {
+        const char* value = arr->as_s(i);
+        PyList_SET_ITEM(column.get(), i,
+            PyUnicode_DecodeUTF8(value, strlen(value), "replace"));
+      }
+      PyDict_SetItemString(
+          columns.get(), std::string(name).c_str(), column.get());
+    }
+    PyDict_SetItemString(result.get(), category.c_str(), columns.get());
+  }
+  return result.release();
+}
+
+
 static PyObject* CmdM2ioFirstBlockProperties(PyObject* self, PyObject* args)
 {
   const char* contents = nullptr;
@@ -6460,6 +6532,7 @@ static PyMethodDef Cmd_methods[] = {
   {"cealign", CmdCEAlign, METH_VARARGS},
   {"center", CmdCenter, METH_VARARGS},
   {"cif_get_array", CmdCifGetArray, METH_VARARGS},
+  {"cif_get_categories", CmdCifGetCategories, METH_VARARGS},
   {"clip", CmdClip, METH_VARARGS},
   {"cls", CmdCls, METH_VARARGS},
   {"color", CmdColor, METH_VARARGS},
@@ -6584,6 +6657,7 @@ static PyMethodDef Cmd_methods[] = {
   {"h_fill", CmdHFill, METH_VARARGS},
   {"h_fix", CmdHFix, METH_VARARGS},
   {"identify", CmdIdentify, METH_VARARGS},
+  {"ihm_crosslinks", CmdIhmCrossLinks, METH_VARARGS},
   {"index", CmdIndex, METH_VARARGS},
   {"intrafit", CmdIntraFit, METH_VARARGS},
   {"invert", CmdInvert, METH_VARARGS},
@@ -6603,7 +6677,7 @@ static PyMethodDef Cmd_methods[] = {
   {"load_object", CmdLoadObject, METH_VARARGS},
   {"load_traj", CmdLoadTraj, METH_VARARGS},
   {"look_at", CmdLookAt, METH_VARARGS},
-  {"map_generate", CmdMapGenerate, METH_VARARGS},
+  {"load_mtz", CmdLoadMTZ, METH_VARARGS},
   {"map_new", CmdMapNew, METH_VARARGS},
   {"map_double", CmdMapDouble, METH_VARARGS},
   {"map_halve", CmdMapHalve, METH_VARARGS},

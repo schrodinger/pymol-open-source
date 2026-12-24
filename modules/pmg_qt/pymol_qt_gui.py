@@ -22,6 +22,7 @@ from .pymol_gl_widget import PyMOLGLWidget
 from . import keymapping
 
 from pmg_qt import properties_dialog, file_dialogs
+from pmg_qt.pae_map import launch_pae_viewer
 
 Qt = QtCore.Qt
 QFileDialog = QtWidgets.QFileDialog
@@ -37,6 +38,7 @@ class PyMOLQtGUI(QtWidgets.QMainWindow, pymol._gui.PyMOLDesktopGUI):
             load_dialog,
             load_mae_dialog,
             file_fetch_pdb,
+            file_fetch_af,
             file_save_png,
             file_save_mpeg,
             file_save_map,
@@ -59,6 +61,16 @@ class PyMOLQtGUI(QtWidgets.QMainWindow, pymol._gui.PyMOLDesktopGUI):
     # for thread-safe viewport command
     viewportsignal = QtCore.Signal(int, int)
 
+    def show_pae_panel(self, uniprot_code, name):
+        """
+        Launches or raises the PAE viewer panel for a given UniProt ID.
+        This method is designed to be called safely from the GUI thread.
+        """
+        try:   
+            launch_pae_viewer(uniprot_code, name, parent=self)
+        except Exception as e: 
+            colorprinting.error(f"Could not generate PAE plot for {uniprot_code}.")
+    
     def pymolviewport(self, w, h):
         cw, ch = self.cmd.get_viewport()
         pw = self.pymolwidget
@@ -473,7 +485,7 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
         '''
         Full screen
         '''
-        is_fullscreen = self.windowState() == Qt.WindowState.WindowFullScreen
+        is_fullscreen = self.isFullScreen()
 
         if toggle == -1:
             toggle = not is_fullscreen
@@ -492,6 +504,16 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             if self._ext_window_visible:
                 self.ext_window.show()
             self.showNormal()
+
+    def _defer_full_screen(self, toggle=-1):
+        '''
+        Toggle full screen on the next Qt event loop iteration. For the
+        viewport's close button: changing the window from inside PyMOL's
+        mouse handling can crash (PYMOL-5233).
+
+        :param toggle: -1 to toggle, 0 to leave, 1 to enter full screen
+        '''
+        QtCore.QTimer.singleShot(0, lambda: self.toggle_fullscreen(toggle))
 
     @property
     def initialdir(self):
@@ -568,6 +590,20 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             if not spinbox_lock[0]:
                 spinbox.setValue(value / 100.)
 
+        def qt_hex_to_pymol_hex(hex_str):
+            if hex_str.startswith('#'):
+                hex_str = hex_str.replace('#', '0x')
+            return hex_str
+
+        def pymol_hex_to_qt_hex(hex_str):
+            if hex_str.startswith('0x'):
+                hex_str = hex_str.replace('0x', '#')
+            return hex_str
+
+        def rgb_to_pymol_hex(r, g, b):
+            color = QtGui.QColor(r, g, b)
+            return qt_hex_to_pymol_hex(color.name())
+
         # update sliders and colored frame
         def update_gui(*args):
             spinbox_lock[0] = True
@@ -577,10 +613,27 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
             form.slider_R.setValue(round(R * 100))
             form.slider_G.setValue(round(G * 100))
             form.slider_B.setValue(round(B * 100))
+            r8_unorm = int(R * 0xFF)
+            g8_unorm = int(G * 0xFF)
+            b8_unorm = int(B * 0xFF)
+            pymol_hex = rgb_to_pymol_hex(r8_unorm, g8_unorm, b8_unorm)
+            form.input_hex.setText(pymol_hex)
             form.frame_color.setStyleSheet(
                 "background-color: rgb(%d,%d,%d)" % (
-                    R * 0xFF, G * 0xFF, B * 0xFF))
+                    r8_unorm, g8_unorm, b8_unorm))
             spinbox_lock[0] = False
+
+        def update_gui_from_input_hex():
+            hex_str = form.input_hex.text()
+            if hex_str.startswith('0x'):
+                hex_str = pymol_hex_to_qt_hex(hex_str)
+            color = QtGui.QColor(hex_str)
+            if color.isValid():
+                form.input_R.setValue(color.red() / 255.)
+                form.input_G.setValue(color.green() / 255.)
+                form.input_B.setValue(color.blue() / 255.)
+                update_gui()
+
 
         def run():
             name  = form.input_name.text()
@@ -604,6 +657,8 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
         form.input_R.valueChanged.connect(update_gui)
         form.input_G.valueChanged.connect(update_gui)
         form.input_B.valueChanged.connect(update_gui)
+        form.input_hex.returnPressed.connect(update_gui_from_input_hex)
+        form.input_hex.setMaxLength(8)  # e.g. 0xFFAA00
         form.input_name.textChanged.connect(load_color)
         form.list_colors.currentTextChanged.connect(form.input_name.setText)
         form.button_apply.clicked.connect(run)
@@ -813,9 +868,6 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
 
     def file_save_mov(self):
         self.file_save_mpeg('mov')
-
-    def file_save_stl(self):
-        self._file_save('STL File (*.stl)', 'stl')
 
     def file_save_glb(self):
         self._file_save('GLB File (*.glb)', 'glb')

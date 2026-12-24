@@ -14,6 +14,8 @@ I* Additional authors of this source file include:
 -*
 Z* -------------------------------------------------------------------
 */
+#include <cmath>
+
 #include "os_python.h"
 
 #include "os_gl.h"
@@ -45,6 +47,11 @@ Z* -------------------------------------------------------------------
 
 #define START_STRIP -1
 #define STOP_STRIP -2
+
+/// Upper limit for the number of sampling points of a slice. Ray tracing needs
+/// more than 3 KB per point, so this keeps it below roughly 7 GB. With the
+/// default slice_grid (0.3), slices up to about 420 x 420 Angstrom fit.
+constexpr int cSliceMaxPoints = 2000000;
 
 static void ObjectSliceRecomputeExtent(ObjectSlice* I);
 
@@ -263,6 +270,50 @@ static bool IsTrackCameraEnabled(const ObjectSlice& slice)
 }
 
 /**
+ * @brief Finds the smallest grid spacing for which the slice does not exceed
+ * cSliceMaxPoints sampling points
+ * @param oss slice object state
+ * @param oms corresponding object map state
+ * @return minimum grid spacing, or 0 if the slice plane doesn't cut the map
+ */
+static float ObjectSliceStateGetMinGrid(
+    const ObjectSliceState& oss, const ObjectMapState& oms)
+{
+  // Map corners in the coordinate system of the slice
+  // (the row-major system matrix reads as its transpose, i.e. its inverse)
+  const auto to_slice = glm::make_mat3(oss.system);
+  const auto origin = glm::make_vec3(oss.origin);
+  glm::vec3 corners[8];
+  for (int i = 0; i < 8; ++i) {
+    corners[i] = to_slice * (glm::make_vec3(oms.Corner + 3 * i) - origin);
+  }
+
+  // Rectangle around the cross section of the map. Always includes the slice
+  // origin, like the sampled rectangle does. The map is convex, so connecting
+  // all corners is equivalent to only using the edges.
+  glm::vec2 min(0.0f), max(0.0f);
+  for (int i = 0; i < 8; ++i) {
+    for (int j = 0; j < 8; ++j) {
+      const auto& a = corners[i];
+      const auto& b = corners[j];
+      if (a.z <= 0.0f && b.z >= 0.0f) {
+        const float dz = b.z - a.z;
+        const auto p = glm::vec2(dz > 0.0f ? glm::mix(a, b, -a.z / dz) : a);
+        min = glm::min(min, p);
+        max = glm::max(max, p);
+      }
+    }
+  }
+
+  // Solve (width / grid + 1) * (height / grid + 1) = cSliceMaxPoints
+  const double width = max.x - min.x;
+  const double height = max.y - min.y;
+  const double sum = width + height;
+  constexpr double n = cSliceMaxPoints - 1;
+  return (sum + std::sqrt(sum * sum + 4 * n * width * height)) / (2 * n);
+}
+
+/**
  * @brief Updates a slice object state
  * @param I slice object
  * @param oss slice object state
@@ -293,6 +344,16 @@ static void ObjectSliceStateUpdate(
   }
   if (grid < 0.01F)
     grid = 0.01F;
+
+  // Physically large maps would need an excessive number of points
+  const float min_grid = ObjectSliceStateGetMinGrid(*oss, *oms);
+  if (grid < min_grid) {
+    PRINTFB(I->G, FB_ObjectSlice, FB_Blather)
+    " ObjectSlice: using grid spacing %.3f instead of %.3f for large slice "
+    "\"%s\".\n",
+        min_grid, grid, I->Name ENDFB(I->G);
+    grid = min_grid;
+  }
 
   /* for the given map, compute a new set of interpolated points with
    * accompanying levels */

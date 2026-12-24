@@ -11,25 +11,6 @@ License: BSD-2-Clause
 
 from pymol import cmd, CmdException
 
-import functools
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import Bio.Align
-
-
-@functools.cache
-def _get_aligner_BLOSUM62() -> "Bio.Align.PairwiseAligner":
-    from Bio.Align import PairwiseAligner, substitution_matrices
-    blosum62 = substitution_matrices.load("BLOSUM62")
-    missing_codes = ''.join(set('JUO-.?').difference(blosum62.alphabet))
-    blosum62 = blosum62.select(blosum62.alphabet + missing_codes)
-    aligner = PairwiseAligner(internal_open_gap_score=-10,
-                              extend_gap_score=-.5,
-                              substitution_matrix=blosum62)
-    assert aligner.mode == "global"
-    return aligner
-
 
 def needle_alignment(s1, s2):
     '''
@@ -38,18 +19,31 @@ DESCRIPTION
     Does a Needleman-Wunsch Alignment of sequence s1 and s2 and
     returns a Bio.Align.MultipleSeqAlignment object.
     '''
-    from Bio.Align import MultipleSeqAlignment
-    from Bio.SeqRecord import SeqRecord
+    from Bio.Align import (MultipleSeqAlignment, PairwiseAligner,
+                           substitution_matrices)
     from Bio.Seq import Seq
+    from Bio.SeqRecord import SeqRecord
 
-    aligner = _get_aligner_BLOSUM62()
-    alns = aligner.align(s1, s2)
+    blosum62 = substitution_matrices.load("BLOSUM62")
+    # case-insensitive BLOSUM62; other letters (e.g. "?", "-", "U") score 0
+    letters = set(s1) | set(s2)
+    matrix = substitution_matrices.Array(data={
+        (c1, c2): blosum62.get((c1.upper(), c2.upper()), 0)
+        for c1 in letters for c2 in letters})
 
-    a = MultipleSeqAlignment([])
-    s1 = SeqRecord(Seq(alns[0][0]), id="s1")
-    s2 = SeqRecord(Seq(alns[0][1]), id="s2")
-    a.extend([s1, s2])
-    return a
+    # only internal gaps pay the open penalty
+    aligner = PairwiseAligner(mode="global", substitution_matrix=matrix,
+                              extend_gap_score=-.5)
+    try:
+        aligner.open_internal_gap_score = -10.
+    except AttributeError:  # Biopython < 1.86
+        aligner.internal_open_gap_score = -10.
+    aln = aligner.align(s1, s2)[0]
+
+    return MultipleSeqAlignment([
+        SeqRecord(Seq(aln[0]), id="s1"),
+        SeqRecord(Seq(aln[1]), id="s2"),
+    ])
 
 
 def alignment_mapping(seq1, seq2):

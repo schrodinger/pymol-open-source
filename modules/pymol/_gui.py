@@ -12,6 +12,7 @@ class PyMOLDesktopGUI(object):
     file_open = None
     file_autoload_mtz = None
     file_fetch_pdb = None
+    file_fetch_af = None
     session_save = None
     session_save_as = None
     file_save = None
@@ -26,7 +27,6 @@ class PyMOLDesktopGUI(object):
     file_save_mpng = None
     file_save_glb = None
     file_save_gltf = None
-    file_save_stl = None
     file_save_usda = None
     file_save_usdz = None
     log_open = None
@@ -41,6 +41,7 @@ class PyMOLDesktopGUI(object):
     show_about = None
     shortcut_menu_edit_dialog = None
     scene_panel_dialog = None
+    launch_pae_map = None
 
     def new_window(self, extra_argv=()):
         import pymol
@@ -57,6 +58,7 @@ class PyMOLDesktopGUI(object):
 
     def get_menudata(self, cmd=None):
         '''Get the top level application menu as a list data structure'''
+        import pymol
 
         if cmd is None:
             cmd = self.cmd
@@ -74,6 +76,12 @@ class PyMOLDesktopGUI(object):
                     ('50%', 0.5), ('60%', 0.6), ('80%', 0.8) ]
             ]
 
+        # GLB export needs native glTF support (--json=true). GLTF does not, it
+        # can fall back to the external collada2gltf program.
+        glb_items = [
+            ('command', 'GLB...', self.file_save_glb),
+        ] if 'gltf' in pymol.get_capabilities() else []
+
         file_browser_cmd = (
                 'explorer .'    if sys.platform == 'win32' else
                 'open .'        if sys.platform == 'darwin' else
@@ -89,6 +97,7 @@ class PyMOLDesktopGUI(object):
                 ('command', 'Open...',                      self.file_open),
                 ('open_recent_menu',),
                 ('command', 'Get PDB...',                   self.file_fetch_pdb),
+                ('command', 'Get AlphaFold...',             self.file_fetch_af),
                 ('separator',),
                 ('command', 'Save Session',                 self.session_save),
                 ('command', 'Save Session As...',           self.session_save_as),
@@ -101,10 +110,9 @@ class PyMOLDesktopGUI(object):
                     ('separator',),
                     ('command', 'VRML 2...',        self.file_save_wrl),
                     ('command', 'COLLADA...',       self.file_save_dae),
-                    ('command', 'GLB...',           self.file_save_glb),
+                ] + glb_items + [
                     ('command', 'GLTF...',          self.file_save_gltf),
                     ('command', 'POV-Ray...',       self.file_save_pov),
-                    ('command', 'STL...',           self.file_save_stl),
                     ('command', 'USDA...',          self.file_save_usda),
                     ('command', 'USDZ...',          self.file_save_usdz),
                 ]),
@@ -494,6 +502,7 @@ class PyMOLDesktopGUI(object):
                 ('check', 'Specular Reflections', 'specular', 1.0), # offvalue=0.0,
                 ('check', 'Animation', 'animation', 1),
                 ('check', 'Roving Detail', 'roving_detail', 1),
+                ('check', 'Hover Info Box', 'hover_info_box', 1)
             ]),
             ('menu', 'Setting', [
                 ('command', 'Edit All...', self.settings_edit_all_dialog),
@@ -889,7 +898,6 @@ class PyMOLDesktopGUI(object):
                 ('command', 'PyMOL Mailing List', lambda: webbrowser.open("https://lists.sourceforge.net/lists/listinfo/pymol-users")),
                 ('separator',),
                 ('command', 'About PyMOL', self.show_about),
-                ('command', 'Sponsorship Information', lambda: webbrowser.open("http://pymol.org/funding.html")),
                 ('command', 'How to Cite PyMOL', lambda: webbrowser.open("http://pymol.org/citing")),
             ]),
         ]

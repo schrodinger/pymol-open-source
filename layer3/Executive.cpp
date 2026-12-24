@@ -3802,6 +3802,13 @@ pymol::Result<ExecutiveLoadArgs> ExecutiveLoadPrepareArgs(PyMOLGlobals* G,
 
     break;
 
+  // MTZ: file I/O is handled by ObjectMapReadMTZ
+  case cLoadTypeMTZ:
+    if (fname.empty()) {
+      return pymol::make_error("MTZ loading requires a filename");
+    }
+    break;
+
   // molfile_plugin based formats
   case cLoadTypeCUBEMap:
     args.plugin = "cube";
@@ -4042,6 +4049,8 @@ pymol::Result<> ExecutiveLoad(PyMOLGlobals* G, ExecutiveLoadArgs const& args)
     obj = ObjectMapLoadCCP4(G, (ObjectMap*) origObj, content, state, true, size,
         quiet, content_format);
     break;
+  case cLoadTypeMTZ:
+    return ExecutiveLoadMTZ(G, fname, object_name, "", "", "", quiet);
   case cLoadTypeCGO:
     obj = ObjectCGOFromFloatArray(
         G, (ObjectCGO*) origObj, (float*) content, size, state, quiet);
@@ -4204,6 +4213,7 @@ pymol::CObject* ExecutiveGetExistingCompatible(
     case cLoadTypeGRDMap:
     case cLoadTypeDXMap:
     case cLoadTypeDXStr:
+    case cLoadTypeMTZ:
       new_type = cObjectMap;
       break;
     case cLoadTypeCallback:
@@ -4444,6 +4454,34 @@ static pymol::Result<pymol::CObject*> ExecutiveProcessCif(PyMOLGlobals* G,
   } // end for
 
   return obj;
+}
+
+pymol::Result<> ExecutiveLoadMTZ(PyMOLGlobals* G, const char* filename,
+    const char* object_name, const char* amplitudes, const char* phases,
+    const char* weights, int quiet)
+{
+  auto result =
+      ObjectMapReadMTZ(G, filename, amplitudes, phases, weights, quiet);
+  p_return_if_error(result);
+
+  for (auto& named_map : result.result()) {
+    // Build object name: "prefix.2fofc", "prefix.fofc", or just "prefix"
+    std::string name = object_name;
+    if (!named_map.suffix.empty()) {
+      name += ".";
+      name += named_map.suffix;
+    }
+
+    ObjectSetName(named_map.map, name.c_str());
+    ExecutiveDelete(G, name.c_str());
+    ExecutiveManageObject(G, named_map.map, -1, quiet);
+
+    PRINTFB(G, FB_Executive, FB_Actions)
+    " Executive: object \"%s\" created from \"%s\".\n", name.c_str(),
+        filename ENDFB(G);
+  }
+
+  return {};
 }
 
 pymol::Result<> ExecutiveAssignSS(PyMOLGlobals* G, const char* target,
@@ -6889,40 +6927,6 @@ pymol::Result<> ExecutiveMapSet(PyMOLGlobals* G, const char* name,
   TrackerDelList(I_Tracker, list_id);
 
   return {};
-}
-
-const char* ExecutiveMapGenerate(PyMOLGlobals* G, const char* name,
-    const char* reflection_file, const char* tempFile, char* amplitudes,
-    const char* phases, const char* weights, double reso_low, double reso_high,
-    const char* space_group, double cell[6], int quiet, int zoom)
-{
-  /* FIXME: this should be returned in memory!! */
-  /* In the meantime, use mkstemp and load in Python */
-  int ok;
-
-  ok = 0;
-
-  if (weights && (!strncmp(weights, "None", 4)))
-    weights = nullptr;
-
-    /* printf("Passing to primex driver: space_group=%s, cell=[%f %f %f %f %f
-     * %f], reso_high=%f, rseo_low=%f, refl_file=%s, ampl=%s, phases=%s,
-     * weights=%s, map_file=%s", space_group, cell[0], cell[1], cell[2],
-     * cell[3], cell[4], cell[5], reso_high, reso_low, reflection_file,
-     * amplitudes, phases, weights, tempFile); */
-
-#ifndef NO_MMLIBS
-  ok = !(primex_pymol_driver2(space_group, cell, reso_high, reso_low,
-      reflection_file, amplitudes, phases, weights, tempFile));
-#else
-  PRINTFB(G, FB_Executive, FB_Errors)
-  " Error: MTZ map loading not supported in this PyMOL build.\n" ENDFB(G);
-#endif
-
-  if (!ok)
-    return nullptr;
-  else
-    return (const char*) tempFile;
 }
 
 pymol::Result<> ExecutiveMapNew(PyMOLGlobals* G, const char* name, int type,
@@ -10552,6 +10556,56 @@ static void PackSortedIndices(int n, int* x, int rec_size, void* data)
   }
 }
 
+/**
+ * @brief Applies a fitted TTT that superposes @a mobile_sele onto
+ *        @a target_sele, as dispatched by cSetting_matrix_mode: coordinates
+ *        (0), object TTT (1) or object state matrix (2).
+ * @param ttt fitted transform (legacy row-major TTT)
+ */
+static void applyFitTTT(PyMOLGlobals* G, SelectorID_t mobile_sele,
+    SelectorID_t target_sele, int mobile_state, int target_state,
+    const float* ttt, int quiet)
+{
+  const int matrix_mode = SettingGet<int>(G, cSetting_matrix_mode);
+  if (matrix_mode <= 0) {
+    ObjectMoleculeOpRec op;
+    ObjectMoleculeOpRecInit(&op);
+    op.code = OMOP_TTTF;
+    std::copy_n(ttt, 16, op.ttt);
+    ExecutiveObjMolSeleOp(G, mobile_sele, &op);
+    return;
+  }
+
+  auto* src_obj = SelectorGetFirstObjectMolecule(G, mobile_sele);
+  auto* trg_obj = SelectorGetSingleObjectMolecule(G, target_sele);
+  if (!src_obj || !trg_obj) {
+    return;
+  }
+
+  // match the target's TTT and state matrix before combining the fit
+  ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 1, 1, target_state,
+      mobile_state, false, 0, quiet);
+  ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 2, 2, target_state,
+      mobile_state, false, 0, quiet);
+
+  switch (matrix_mode) {
+  case 1:
+    ExecutiveCombineObjectTTT(G, src_obj->Name, ttt, true, -1);
+    break;
+  case 2: {
+    double homo[16], *src_homo;
+    convertTTTfR44d(ttt, homo);
+    if (ExecutiveGetObjectMatrix(
+            G, src_obj->Name, mobile_state, &src_homo, false)) {
+      if (src_homo) { // nullptr means identity
+        left_multiply44d44d(src_homo, homo);
+      }
+      ExecutiveSetObjectMatrix(G, src_obj->Name, mobile_state, homo);
+    }
+  } break;
+  }
+}
+
 /*========================================================================*/
 int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
     float refine, int max_cyc, int quiet, const char* oname, int state1,
@@ -10577,10 +10631,6 @@ int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
 
   bool ignore_case = SettingGetGlobal_b(G, cSetting_ignore_case);
   bool ignore_case_chain = SettingGetGlobal_b(G, cSetting_ignore_case_chain);
-
-  int matrix_mode = SettingGetGlobal_i(G, cSetting_matrix_mode);
-  if (matrix_mode < 0)
-    matrix_mode = 0; /* for now */
 
   if (matchmaker == -1) {
     /* matchmaker -1 is the same as matchmaker 0 except that the
@@ -11128,48 +11178,7 @@ int ExecutiveRMS(PyMOLGlobals* G, const char* s1, const char* s2, int mode,
           }
         }
         if (ok && mode == 2) {
-          if (matrix_mode > 0) {
-
-            ObjectMolecule *src_obj, *trg_obj;
-            src_obj = SelectorGetFirstObjectMolecule(
-                G, sele1); /* get at least one object */
-            trg_obj = SelectorGetSingleObjectMolecule(G, sele2);
-
-            /* first we need to make sure that the object being moved
-               matches the target with respect to both the TTT and the
-               object's state matrix (if any) */
-
-            if (src_obj && trg_obj) {
-              ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 1,
-                  1, /* TTT mode */
-                  state2, state1, false, 0, quiet);
-
-              ExecutiveMatrixCopy(G, trg_obj->Name, src_obj->Name, 2,
-                  2, /* Object state mode */
-                  state2, state1, false, 0, quiet);
-
-              switch (matrix_mode) {
-              case 1: /* TTTs */
-                ExecutiveCombineObjectTTT(G, src_obj->Name, op2.ttt, true, -1);
-                break;
-              case 2: {
-                double homo[16], *src_homo;
-                convertTTTfR44d(op2.ttt, homo);
-                if (ExecutiveGetObjectMatrix(
-                        G, src_obj->Name, state1, &src_homo, false)) {
-                  left_multiply44d44d(src_homo, homo);
-                  ExecutiveSetObjectMatrix(G, src_obj->Name, state1, homo);
-                }
-              } break;
-              }
-              /* next we need to update the object's TTT matrix to reflect
-                 the transformation */
-            }
-          } else { /* matrix_mode is zero -- legacy behavior */
-            /* this will transform the actual coordinates */
-            op2.code = OMOP_TTTF;
-            ExecutiveObjMolSeleOp(G, sele1, &op2);
-          }
+          applyFitTTT(G, sele1, sele2, state1, state2, op2.ttt, quiet);
         }
       }
     } else {
@@ -17696,26 +17705,10 @@ pymol::Result<pymol::usalign::TMAlignResult> ExecutiveUSalign(PyMOLGlobals* G,
     // Create TTT: pretranslate=0, rotate=q, posttranslate=t
     pymol::TTT ttt(glm::vec3(0.0f), q, t);
 
-    // Convert to legacy float[16] format for ExecuteCombineObjectTTT
-    auto legacy = pymol::TTT::as_pymol_2_legacy(ttt);
-    float tttf[16];
-    std::memcpy(tttf, glm::value_ptr(legacy), 16 * sizeof(float));
-
-    // Follow the same pattern as ExecutiveAlign:
-    // 1. Copy target's TTT and state matrix to mobile (reset to same frame)
-    // 2. Combine the alignment transform (reverse_order=true)
-    // Note: Only the first object in the mobile selection is transformed,
-    // matching ExecutiveAlign behavior for multi-object selections.
-    ObjectMolecule* mobile_obj = SelectorGetFirstObjectMolecule(G, sele_mobile);
-    ObjectMolecule* target_obj =
-        SelectorGetSingleObjectMolecule(G, sele_target);
-    if (mobile_obj && target_obj) {
-      ExecutiveMatrixCopy(G, target_obj->Name, mobile_obj->Name, 1, 1,
-          target_state, mobile_state, false, 0, quiet);
-      ExecutiveMatrixCopy(G, target_obj->Name, mobile_obj->Name, 2, 2,
-          target_state, mobile_state, false, 0, quiet);
-      ExecutiveCombineObjectTTT(G, mobile_obj->Name, tttf, true, -1);
-    }
+    // Apply by matrix_mode, like ExecutiveAlign
+    const auto legacy = pymol::TTT::as_pymol_2_legacy(ttt);
+    applyFitTTT(G, sele_mobile, sele_target, mobile_state, target_state,
+        glm::value_ptr(legacy), quiet);
   }
 
   // Create alignment object

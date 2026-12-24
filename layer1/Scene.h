@@ -29,6 +29,7 @@ Z* -------------------------------------------------------------------
 #include"ShaderMgr.h"
 #include"pymol/zstring_view.h"
 
+#include <memory>
 #include <vector>
 
 #define SDOF_NORMAL_MODE 0
@@ -199,12 +200,14 @@ int SceneDeferDrag(Block * block, int x, int y, int mod);
  * @param dpi image resolution in dots per inch
  * @param format image format
  * @param quiet suppress messages
- * @param[out] out_img image data
+ * @param[out] out_img if not nullptr, store the image data here. Deferred
+ * rendering doesn't keep the image alive, it's skipped if all other owners have
+ * released the image by then.
  * @return true if rendering was deferred, false if it was rendered immediately.
  */
 bool SceneDeferImage(PyMOLGlobals* G, const Extent2D& extent,
     const char* filename, int antialias, float dpi, int format, int quiet,
-    pymol::Image* out_img);
+    std::shared_ptr<pymol::Image> out_img);
 const char *SceneGetSeleModeKeyword(PyMOLGlobals * G);
 void SceneUpdateStereo(PyMOLGlobals * G);
 float ScenePushRasterMatrix(PyMOLGlobals * G, float *v);
@@ -412,5 +415,22 @@ void PyMOLImageCopy(const pymol::Image& srcImage,
  */
 pymol::Image GLImageToPyMOLImage(
     PyMOLGlobals* G, const GLFramebufferConfig& config, const Rect2D& srcRect);
+
+/**
+ * Frames drawn while this lives are for an image (like cmd.png), not for
+ * the screen, so they leave out viewer controls such as the full screen
+ * close button. The screen is redrawn afterwards to show them again.
+ */
+class SceneImageDrawScope
+{
+  PyMOLGlobals* m_G;
+  bool m_prev;
+
+public:
+  explicit SceneImageDrawScope(PyMOLGlobals* G);
+  ~SceneImageDrawScope();
+  SceneImageDrawScope(const SceneImageDrawScope&) = delete;
+  SceneImageDrawScope& operator=(const SceneImageDrawScope&) = delete;
+};
 
 #endif

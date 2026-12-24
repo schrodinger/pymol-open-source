@@ -310,6 +310,8 @@ void ViewElemDraw(PyMOLGlobals *G,
 void ViewElemDrawLabel(
     PyMOLGlobals* G, const char* label, const BlockRect* rect, CGO* orthoCGO)
 {
+  const float white[3] = {1.0F, 1.0F, 1.0F};
+  TextSetColor(G, white);
   TextDrawStrAt(
       G, label, rect->right + 1, (rect->bottom + rect->top) / 2 - 3, orthoCGO);
 }

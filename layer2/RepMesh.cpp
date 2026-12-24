@@ -354,6 +354,7 @@ static void RepMeshRenderRay(const RepMesh* I, CRay* ray, float line_width)
         }
       }
     }
+    break;
   case cIsomeshMode::isodot:
     while (ok && *n) {
       int c = *(n++);

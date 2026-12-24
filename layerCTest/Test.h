@@ -35,6 +35,8 @@ public:
 private:
   CPyMOL* m_Inst;
   PyMOLGlobals* m_G;
+  /// pymol.cmd._parser before PInit rebinds it to this instance
+  unique_PyObject_ptr m_prevParser;
 };
 
 namespace test {

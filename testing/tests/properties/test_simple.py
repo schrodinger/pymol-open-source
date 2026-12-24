@@ -153,6 +153,57 @@ class TestProperties(testing.PyMOLTestCase):
         self.assertEqual(cid, cmd.get_property('PUBCHEM_COMPOUND_CID', 'm2'))
         self.assertEqual(None, cmd.get_property('PUBCHEM_EFFECTIVE_ROTOR_COUNT', 'm2'))
 
+    def testSDFDataHeaders(self):
+        # See https://daylight.com/meetings/mug05/Kappler/ctfile.pdf
+        # Only lines starting with '>' are data headers.
+        values = {
+            'pose_name': 'lig7__7__conf0|library|sdf|8|run3',
+            'receptor': 'none|ABC1_XYZ99_receptor|pdb',
+            'angle': '<not a header>',
+            'dt': 'DT123',
+            # Multi-line values keep a trailing newline.
+            'multi.line': 'a b c\n<not a header>\n',
+            'DT12': 'field in a MACCS-II database',
+            'DT13': 'probably undesired substring match',
+            'entry_name': 'Non-standard header, missing one of field name or field number',
+        }
+        sdf = f"""m1
+  test
+
+  1  0  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+M  END
+>  <pose_name>
+{values['pose_name']}
+
+> 55 (MD-08974) <receptor> DT12
+{values['receptor']}
+
+> (MD-0894) <angle> FROM ARCHIVES 
+{values['angle']}
+
+>  <dt>
+{values['dt']}
+
+>  <multi.line>
+{values['multi.line']}
+> DT12 55
+{values['DT12']}
+
+> substring fieldDT13number
+{values['DT13']}
+
+> s_m_entry_name
+{values['entry_name']}
+
+$$$$
+"""
+        cmd.set('load_object_props_default', '*')
+        cmd.load_raw(sdf, 'sdf', 'm1')
+        self.assertEqual(list(values), cmd.get_property_list('m1'))
+        for name, value in values.items():
+            self.assertEqual(value, cmd.get_property(name, 'm1'), name)
+
     def testRemoveAtoms(self):
         # Removing atoms must not remove object properties PYMOL-3583
         cmd.fragment("ala")

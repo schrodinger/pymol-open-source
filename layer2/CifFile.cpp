@@ -255,6 +255,32 @@ const cif_detail::cif_str_data* cif_data::get_saveframe(const char* code) const 
   return nullptr;
 }
 
+std::vector<std::pair<std::string_view, const cif_array*>>
+cif_data::get_category(std::string_view category) const
+{
+  std::vector<std::pair<std::string_view, const cif_array*>> items;
+  if (auto data = std::get_if<cif_detail::cif_str_data>(&m_data)) {
+    // keys are sorted, so the category's items follow its lower bound
+    auto const prefix = std::string(category) + '.';
+    for (auto it = data->m_dict.lower_bound(prefix.c_str());
+        it != data->m_dict.end(); ++it) {
+      std::string_view const key = it->first.c_str();
+      if (key.compare(0, prefix.size(), prefix) != 0) {
+        break;
+      }
+      items.emplace_back(key.substr(prefix.size()), &it->second);
+    }
+  } else if (auto data = std::get_if<cif_detail::bcif_data>(&m_data)) {
+    if (auto it = data->m_dict.find(std::string(category));
+        it != data->m_dict.end()) {
+      for (auto const& [name, arr] : it->second) {
+        items.emplace_back(name, &arr);
+      }
+    }
+  }
+  return items;
+}
+
 bool cif_file::parse_file(const char* filename) {
   char* contents = FileGetContents(filename, nullptr);
 
@@ -757,7 +783,23 @@ bool cif_file::parse_bcif(const char* bytes, std::size_t size)
         auto dataRaw = columnMap["data"].as<std::map<std::string, msgpack::object>>();
         auto dataData = dataRaw["data"].as<std::vector<unsigned char>>();
         auto dataEncoding = dataRaw["encoding"].as<std::vector<std::map<std::string, msgpack::object>>>();
-        columns[columnName] = parse_bcif_decode(dataData, dataEncoding);
+        auto values = parse_bcif_decode(dataData, dataEncoding);
+        auto maskIt = columnMap.find("mask");
+        if (maskIt != columnMap.end() &&
+            maskIt->second.type == msgpack::type::MAP) {
+          auto maskMap =
+              maskIt->second.as<std::map<std::string, msgpack::object>>();
+          auto maskData = maskMap["data"].as<std::vector<unsigned char>>();
+          auto maskEncoding = maskMap["encoding"]
+              .as<std::vector<std::map<std::string, msgpack::object>>>();
+          auto mask = parse_bcif_decode(maskData, maskEncoding);
+          for (std::size_t i = 0; i < mask.size() && i < values.size(); ++i) {
+            if (cif_detail::var_to_typed<int>(mask[i], 0) != 0) {
+              values[i] = std::string();
+            }
+          }
+        }
+        columns[columnName] = std::move(values);
       }
     }
   }

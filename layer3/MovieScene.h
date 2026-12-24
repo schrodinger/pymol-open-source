@@ -13,6 +13,8 @@
 #include "SceneView.h"
 #include "Image.h"
 
+#include <map>
+#include <memory>
 #include <vector>
 #include <string>
 
@@ -95,8 +97,9 @@ public:
   /// camera view
   SceneViewType view;
 
-  /// A png buffer storing a thumbnail of the scene
-  pymol::Image thumbnail;
+  /// A png buffer storing a thumbnail of the scene (may be nullptr). Shared, so
+  /// that deferred rendering can tell if the scene still exists.
+  std::shared_ptr<pymol::Image> thumbnail;
   constexpr static int THUMBNAIL_WIDTH = 220;
   constexpr static int THUMBNAIL_HEIGHT = 124;
 

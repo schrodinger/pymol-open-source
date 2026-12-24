@@ -19,6 +19,8 @@ if True:
     import sys
     import copy
     import pymol
+    import json
+    from typing import Optional, Tuple, Union
     cmd = sys.modules["pymol.cmd"]
     from . import selector
     from . import colorprinting
@@ -299,6 +301,12 @@ DESCRIPTION
 PYMOL API
 
     cmd.load_callback(object,name,state,finish,discrete)
+
+NOTES
+
+    Sessions restore a callback object only if its class subclasses
+    pymol.callback.Callback and is already loaded, for example by
+    running the script that defines it before loading the session.
 
     '''
         lst = [loadable.callback]
@@ -904,8 +912,8 @@ DESCRIPTION
 
 EXAMPLE
 
-    contents = open('example.mmtf', 'rb').read()
-    cmd.load_raw(contents, 'mmtf')
+    contents = open('example.bcif', 'rb').read()
+    cmd.load_raw(contents, 'bcif')
         '''
         if multiplex is None:
             multiplex=-2
@@ -1121,8 +1129,9 @@ PYMOL API
         "pdbj" : "https://files.pdbj.org/pub/pdb",
     }
 
+    # {code} is the legacy PDB ID (1abc) where one exists, {pdb_id} the
+    # extended ID (pdb_00001abc) and {mid} the directory hash (ab)
     hostPaths = {
-        "mmtf" : "https://mmtf.rcsb.org/v1.0/full/{code}.mmtf.gz",
         "bio"  : [
             "https://files.rcsb.org/download/{code}.{type}.gz",
             "/data/biounit/coordinates/divided/{mid}/{code}.{type}.gz",
@@ -1134,7 +1143,7 @@ PYMOL API
         "cif"  : [
             "https://files.rcsb.org/download/{code}.{type}.gz",
             "/data/structures/divided/mmCIF/{mid}/{code}.cif.gz",
-            "https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/{mid}/pdb_{code:0>8}/pdb_{code:0>8}_xyz.cif.gz",
+            "https://files-versioned.wwpdb.org/pdb_versioned/views/latest/coordinates/mmcif/{mid}/{pdb_id}/{pdb_id}_xyz.cif.gz",
         ],
         "bcif"  : [
             "https://models.rcsb.org/{code}.{type}.gz",
@@ -1189,8 +1198,6 @@ PYMOL API
             pass
         elif type == 'bcif':
             pass
-        elif type == 'mmtf':
-            pass
         elif type == 'cc':
             nameFmt = '{code}.cif'
         elif re.match(r'pdb\d+$', type):
@@ -1207,6 +1214,11 @@ PYMOL API
         if bioType not in ['cc']:
             code = code.lower()
 
+        # legacy entries keep their 4-char URLs and file names (1abc.cif)
+        pdb_id = code
+        if code.startswith('pdb_0000'):
+            code = code[8:]
+
         fobj = None
         contents = None
 
@@ -1221,7 +1233,8 @@ PYMOL API
             url_list = []
 
         for url in url_list:
-            url = url.format(mid=code[-3:-1], code=code, type=type)
+            url = url.format(mid=code[-3:-1], code=code, pdb_id=pdb_id,
+                             type=type)
 
             try:
                 contents = _self.file_read(url)
@@ -1261,8 +1274,8 @@ PYMOL API
         elif contents and bioType in ('cif', 'cc'):
             r = _self.load_raw(contents, 'cif', name, state,
                     finish, discrete, quiet, multiplex, zoom)
-        elif contents and bioType in ('mmtf',):
-            r = _self.load_raw(contents, 'mmtf', name, state,
+        elif contents and bioType == 'bcif':
+            r = _self.load_raw(contents, 'bcif', name, state,
                     finish, discrete, quiet, multiplex, zoom)
 
         if not _self.is_error(r):
@@ -1271,8 +1284,52 @@ PYMOL API
         colorprinting.error(" Error-fetch: unable to load '%s'." % code)
         return DEFAULT_ERROR
 
-    def _multifetch(code,name,state,finish,discrete,multiplex,zoom,type,path,file,quiet,_self):
-        import string
+    LEGACY_PDB_LENGTH = 4
+    EXTENDED_PDB_LENGTH = 8
+
+    # fetch types that take a PDB ID; only the first group takes a chain suffix
+    PDB_CHAIN_TYPES = ('pdb', 'cif', 'bcif')
+    PDB_ID_TYPES = PDB_CHAIN_TYPES + ('fofc', '2fofc')
+
+    # RCSB computed structure model (CSM) prefixes, only served as BCIF
+    CSM_PREFIXES = ('AF_', 'MA_')
+
+    def _split_pdb_id(code: str) -> Optional[Tuple[str, str, str]]:
+        """
+        Parse a legacy (1abc) or extended (pdb_00001abc) PDB ID with an
+        optional chain suffix (1abcA, 1abc_A, pdb_00001abc.A).
+
+        :param code: ID as typed by the user
+        :return: (extended ID, default object name, chain) or None
+        """
+        if code[:4].lower() == 'pdb_':
+            ext, rest = code[4:4 + EXTENDED_PDB_LENGTH], code[4 + EXTENDED_PDB_LENGTH:]
+        elif '1' <= code[:1] <= '9':
+            ext, rest = '0000' + code[:LEGACY_PDB_LENGTH], code[LEGACY_PDB_LENGTH:]
+        elif code[:1] == '0':
+            ext, rest = code[:EXTENDED_PDB_LENGTH], code[EXTENDED_PDB_LENGTH:]
+        else:
+            return None
+
+        if len(ext) != EXTENDED_PDB_LENGTH or not ext.isalnum():
+            return None
+
+        name = (ext[4:] if ext.startswith('0000') else 'pdb_' + ext) + rest
+        if rest[:1] in ('.', '_', '-', ':'):
+            rest = rest[1:]
+        return 'pdb_' + ext.lower(), name, rest
+
+    def _multifetch(code: str, name: str, state: int, finish: int,
+                    discrete: int, multiplex: int, zoom: int, file_type: str,
+                    path: str, file: str, quiet: int, _self) -> Union[int, str]:
+        """
+        :param code: database code(s) to retrieve, space separated
+        :param name: object name, derived from the code if empty
+        :param file_type: pdb, cif, bcif, mmtf (fetched as bcif), pdbN, fofc,
+            2fofc, emd, cid, sid, cc
+        :return: last loaded object name, or an error code
+        """
+
         r = DEFAULT_SUCCESS
         code_list = code.split()
         name = name.strip()
@@ -1280,45 +1337,55 @@ PYMOL API
             discrete = 1 # by default, select discrete  when loading
             # multiple PDB entries into a single object
 
-        all_type = type
         for obj_code in code_list:
             obj_name = name
-            type = all_type
+            obj_type = file_type
 
-            if not type:
-                if 1 < len(obj_code) < 4:
-                    type = 'cc'
+            if not obj_type:
+                if 1 < len(obj_code) < LEGACY_PDB_LENGTH:
+                    obj_type = 'cc'
                 else:
-                    type = _self.get('fetch_type_default')
+                    obj_type = _self.get('fetch_type_default')
+
+            is_csm = obj_code[:3].upper() in CSM_PREFIXES
+            if is_csm:
+                if file_type and file_type != 'bcif':
+                    colorprinting.warning(" Warning: CSM IDs are only"
+                            " available as BCIF, ignoring type=" + file_type)
+                obj_type = 'bcif'
 
             # allow fetching codes like EMD-3489 or emd_3489
             if obj_code[3:4] in ('_', '-') and \
                     obj_code[:3].upper() in ('CID', 'SID', 'EMD'):
                 if not obj_name:
                     obj_name = obj_code
-                type = obj_code[:3].lower()
+                obj_type = obj_code[:3].lower()
                 obj_code = obj_code[4:]
 
-            if not obj_name:
-                obj_name = obj_code
-                if type.endswith('fofc'):
-                    obj_name += '_' + type
-                elif type == 'emd':
-                    obj_name = 'emd_' + obj_code
+            if obj_type == 'mmtf':
+                colorprinting.warning(" Warning: RCSB no longer serves MMTF,"
+                        " fetching BCIF instead")
+                obj_type = 'bcif'
 
+            default_name = obj_code
             chain = None
-            if (len(obj_code) > 4 and type in ('pdb', 'cif', 'mmtf', 'bcif') and
-                    # "Extended PDB accession codes" have 8 characters,
-                    # try to distinguish by leading non-zero digit
-                    '1' <= obj_code[0] <= '9'):
-                obj_code, chain = obj_code[:4], obj_code[4:]
-                if chain[0] in ('.', '_', '-', ':'):
-                    chain = chain[1:]
+            if not is_csm and (obj_type in PDB_ID_TYPES or
+                               re.match(r'pdb\d+$', obj_type)):
+                pdb_id = _split_pdb_id(obj_code)
+                if pdb_id and (not pdb_id[2] or obj_type in PDB_CHAIN_TYPES):
+                    obj_code, default_name, chain = pdb_id
+
+            if not obj_name:
+                obj_name = default_name
+                if obj_type.endswith('fofc'):
+                    obj_name += '_' + obj_type
+                elif obj_type == 'emd':
+                    obj_name = 'emd_' + obj_code
 
             obj_name = _self.get_legal_name(obj_name)
 
             r = _fetch(obj_code, obj_name, state, finish,
-                    discrete, multiplex, zoom, type, path, file, quiet, _self)
+                    discrete, multiplex, zoom, obj_type, path, file, quiet, _self)
 
             if chain and isinstance(r, str):
                 if _self.count_atoms(r'?%s & c. \%s' % (r, chain)) == 0:
@@ -1345,7 +1412,10 @@ USAGE
 ARGUMENTS
 
     code = a single PDB identifier or a list of identifiers. Supports
-    5-letter codes for fetching single chains (like 1a00A).
+    legacy (1a00) and extended (pdb_00001a00) PDB IDs, a chain suffix for
+    fetching single chains (like 1a00A or pdb_00001a00_A), and RCSB
+    computed structure model IDs (like AF_AFA0A009IHW8F1). New 12-character
+    IDs need the "pdb_" prefix.
 
     name = the object name into which the file should be loaded.
 
@@ -1353,6 +1423,7 @@ ARGUMENTS
 
     type = str: cif, bcif, pdb, pdb1, 2fofc, fofc, emd, cid, sid
     {default: cif (default was "pdb" up to 1.7.6)}
+    Computed structure models (AF_/MA_ prefix) are always fetched as bcif.
 
     async_ = 0/1: download in the background and do not block the PyMOL
     command line {default: 0 -- changed in PyMOL 2.3}
@@ -1401,6 +1472,290 @@ NOTES
                 _self.unblock_flush()
         return r
 
+    def path_has_any_file(path, type_preferences, code):
+        """
+        Checks if a directory is free of specific file types for a given code.
+
+        :param path: The directory path to check.
+        :type path: str
+        :param type_preferences: A list of file extensions to look for (e.g., ['pdb', 'cif']).
+        :type type_preferences: list[str]
+        :param code: The base name used to construct the filenames.
+        :type code: str
+        :return: file name if none of the specified files exist, empty string if at least one file is found.
+        :rtype: string
+        """
+        for current_type in type_preferences:
+                file = os.path.join(path, f'{code}_af.{current_type}')
+                if os.path.exists(file):
+                    return file
+        return ''
+    
+    def _alphafold_color(name):
+        """
+        Color newly loaded object according to plddt with alpha fold standard colors
+
+        :param name: object name
+        :type name: str
+        :return: none
+        """
+
+        cmd.set_color("af_blue", [0.051, 0.341, 0.827])
+        cmd.set_color("af_cyan", [0.416, 0.796, 0.945])
+        cmd.set_color("af_yellow", [0.996, 0.851, 0.212])
+        cmd.set_color("af_orange", [0.992, 0.490, 0.302])
+
+        if cmd.count_atoms(f"{name} and p.plddt > 0") != 0:
+            selector = "p.plddt"
+        else: 
+            selector = "b"
+            colorprinting.warning(f'pLDDT loaded from b-factor')
+        cmd.color("af_blue", f"model {name} and {selector} < 100")
+        cmd.color("af_cyan", f"model {name} and {selector} < 90")
+        cmd.color("af_yellow", f"model {name} and {selector} < 70")
+        cmd.color("af_orange", f"model {name} and {selector} < 50")
+    
+    def _fetch_af(code, name, state, finish, zoom, type, path,
+            file, quiet, coloring, pae, _self=cmd):
+        """
+        Uses Alpha Fold API to fetch a single Alpha Fold structural prediction by uniprot ID and saves to default
+        or specified path and loads file into pymol. Does not include parameter validation or undo capability.
+        Recommended use of fetch_af for complete retrieval. 
+
+        :param args: Positional arguments to pass to the `_fetch_af` method (see `fetch_af`).
+        :param kwargs: Keyword arguments to pass to the `_fetch_af` method (see `fetch_af`).
+        """
+        
+        r = DEFAULT_ERROR
+        
+        uniprot_regex = r"^[OPQopq][0-9][a-zA-Z0-9]{3}[0-9]|[A-NR-Za-nr-z][0-9]([A-Za-z][A-Za-z0-9]{2}[0-9]){1,2}$"
+        if not re.fullmatch(uniprot_regex, code):
+            return colorprinting.error(f'Error-fetch_af: {code} is not a valid uniprot id')
+        
+        mmciflike = ['mmcif', 'cif', 'cc']
+        pdblike = ['pdb', 'bio']
+
+        if type == '': 
+            type_preferences = ['cif', 'bcif', 'pdb']
+        elif type in mmciflike:
+            type_preferences = ['cif']
+        elif type in pdblike:
+            type_preferences = ['pdb']
+        elif type in ('bcif'):
+            type_preferences = ['bcif']
+        else:
+            return colorprinting.error ('Invalid type requested')   
+        
+        fobj = None
+        new_file = None
+        load_format = ''
+
+        if not file or file in (1, '1', 'auto'):
+            # check if feature needs to be fetched or if it is already saved to computer
+            file = path_has_any_file(path, type_preferences, code)
+        elif not is_string(file):
+            fobj = file
+            file = ''
+        elif not os.path.exists(file):
+            new_file = file
+            file = ''
+        
+        # file types fetched from AF will be in the following preference order mmcif > bcif > pdb
+        # bioType is the string representation of the type
+
+        localMol = None
+
+        if file == '':
+            url = f"https://alphafold.ebi.ac.uk/api/prediction/{code}"
+            try:
+                data = json.loads(_self.file_read(url))
+            except pymol.CmdException:
+                return colorprinting.error('Network failed to connect. Please check internet connection')
+
+            except Exception as err:
+                return colorprinting.error('UniProt Request Failed: ' + str(err))
+            
+            if len(data) != 0:
+                local_mol_obtained = False
+
+                for curr_type in type_preferences:
+                    url_to_fetch = None
+                    current_file_extension = ''
+                    if curr_type in ('bcif', 'cif', 'pdb'):
+                        url_to_fetch = data[0].get(f'{curr_type}Url')
+                        current_file_extension = curr_type
+
+                    if url_to_fetch:
+                        try:
+                            localMol = _self.file_read(url_to_fetch)
+
+                            file = new_file or os.path.join(path, f'{code}_af.{current_file_extension}')
+                            local_mol_obtained = True
+                            type = curr_type
+                            load_format = curr_type
+                            break 
+                        except pymol.CmdException as err:
+                            colorprinting.warning(f'{curr_type} file could not be retrieved: {err}')
+                        except Exception as err:
+                            colorprinting.warning(f'An unexpected error occurred fetching {curr_type} file: {err}')
+                    elif len(type_preferences) > 1: 
+                        colorprinting.warning(f"No data found for type '{curr_type}'. Trying other file types.")
+
+                if not local_mol_obtained:
+                    colorprinting.error('Unable to open any file types from AlphaFold API.')
+                    return DEFAULT_ERROR
+
+            if fobj is not None:
+                if localMol is None:
+                    colorprinting.error(f' Error-fetch_af: no prediction found for {code}')
+                    return DEFAULT_ERROR
+                fobj.write(localMol)
+                fobj.flush()
+                return DEFAULT_SUCCESS
+
+            #write file to path
+            try:
+                with open(file, 'wb') as out:
+                    out.write(localMol)
+            except IOError as e:
+                colorprinting.warning(f'Warning: Cannot write to "{file}": {e}')
+
+        if os.path.exists(file):
+            #set non-relevant values that partain to multi chain or multi structure  to default values
+            discrete = -1 
+            multiplex = -2
+
+            r = _self.load(file, name, state, load_format,
+                    finish, discrete, quiet, multiplex, zoom)
+            if (coloring == 1):
+                _alphafold_color(name)
+            
+            if (pae == 1):
+                from pymol import gui
+                qt_window = gui.get_qtwindow()
+                if qt_window:
+                    cmd._call_in_gui_thread(
+                        lambda: qt_window.show_pae_panel(uniprot_code=code, name=name)
+                    )
+                else:
+                    colorprinting.warning("Warning: GUI not running, cannot show PAE panel.")
+
+        if not _self.is_error(r):
+            return name
+        colorprinting.error(" Error-fetch_af: unable to load '%s'." % code)
+        return DEFAULT_ERROR
+    
+
+    def _multifetch_af(code,name,state,finish,zoom,type,  path,file,quiet, coloring, pae, _self):
+        """
+        Processes input when multiple different uniprot structures are passed into fetch_af and 
+        individually feeds them into _fetch_af to complete the retrieval process.
+
+        :param args: Positional arguments to pass to the `_fetch_af` method.
+        :param kwargs: Keyword arguments to pass to the `_fetch_af` method.
+        """
+        import string
+        r = DEFAULT_SUCCESS
+        code_list = code.split()
+        name = name.strip()
+
+        if (len(code_list) > 1 and file and is_string(file) and
+                file not in ('1', 'auto')):
+            raise pymol.CmdException('file can only be given for a single code')
+
+        all_type = type
+        for obj_code in code_list:
+            obj_name = name
+            type = all_type
+
+            if not type: 
+                type = ''
+
+            if not obj_name: 
+                obj_name = obj_code    
+       
+            obj_name = _self.get_legal_name(obj_name)
+
+            r = _fetch_af(obj_code, obj_name, state, finish, zoom, type, path, file, quiet, coloring, pae, _self)
+            
+        return r
+    
+    def fetch_af(code, name='', state=0, finish=1, zoom=-1, 
+                type='', async_=0, path='', file=None, quiet=1, coloring = 1, pae=1, _self=cmd, **kwargs):
+
+        """
+DESCRIPTION
+    "fetch_af" downloads a file from the AlphaFold Protein Structure Database. 
+    
+USAGE
+
+    fetch_af code [, name [, state [, finish [, zoom [, type [, async [, path
+    [, file [, quiet [, coloring [, pae [, _self ]]]]]]]]]]]]]
+
+ARGUMENTS
+
+    code = str: single uniprot identifier
+    name = str: object name
+    state = int: object state
+    finish = int: perform (1) or defer (0) post-processing of structure after load
+    zoom = int: zoom to new loaded object
+    type = str: fofc, 2fofc, pdb, pdb1, ... 
+    async_ = int {0/1}: download in the background and do not block the PyMOL command line 
+    path = str: fetch_path 
+    file = str or file: file name or open file handle. An existing file is loaded
+        without downloading, otherwise the download is saved to that name. With a
+        file handle, the download is written to it and nothing is loaded. A file
+        name can only be given for a single code. {default: look up or save
+        <code>_af.<type> in path}
+    quiet = int {default = -1}: suppress chatter (default is yes)
+    coloring = int {default = 1} color according to plddt
+    pae = int {default = 1}: loads PAE data as a map if set to 1, does not load PAE data if set to 0.
+    _self = function object specifier. default cmd
+    **kwargs = any misc args – will raise an error
+   
+
+PYMOL API
+
+    cmd.fetch_af(string code, string name, int state, init finish,
+            int zoom, string type, int async, string path, string file, int quiet, int coloring, int pae)
+              
+NOTES
+
+    When running in interactive mode, the fetch_af command loads
+    structures asyncronously by default, meaning that the next command
+    may get executed before the structures have been loaded.  If you
+    need synchronous behavior in order to insure that all structures
+    are loaded before the next command is executed, please provide the
+    optional argument "async=0".
+
+    Fetch_af requires a direct connection to the internet if the file is not alraedy on the computer and thus may
+    not work behind certain types of network firewalls.
+    
+        """
+        state, finish, zoom, coloring, pae = int(state), int(finish), int(zoom), int (coloring), int (pae)
+        async_, quiet = int(kwargs.pop('async', async_)), int(quiet)
+
+        if kwargs:
+            raise pymol.CmdException('unknown argument: ' + ', '.join(kwargs))
+
+        r = DEFAULT_SUCCESS
+        if not path:
+            # blank paths need to be reset to '.'
+            path = _self.get('fetch_path') or '.'
+        if async_ < 0: # by default, run asynch when interactive, sync when not
+            async_ = not quiet
+        args = (code, name, state, finish, zoom, type, path, file, quiet, coloring, pae,_self)
+        kwargs = { '_self' : _self }
+        if async_:
+            _self.async_(_multifetch_af, *args, **kwargs)
+        else:
+            try:
+                _self.block_flush()
+                r = _multifetch_af(*args)
+            finally:
+                _self.unblock_flush()
+        return r
+    
     def load_coordset(coords, object, state=0, quiet=1, *, _self=cmd):
         '''
 DESCRIPTION
@@ -1478,7 +1833,7 @@ DESCRIPTION
 
         return r
 
-    def load_mtz(filename, prefix='', amplitudes='', phases='', weights='None',
+    def load_mtz(filename, prefix='', amplitudes='', phases='', weights='',
             reso_low=0, reso_high=0, quiet=1, *, _self=cmd):
         '''
 DESCRIPTION
@@ -1508,7 +1863,21 @@ ARGUMENTS
     reso_high = float: maximum resolution {default: 0, read from file}
 
         '''
-        raise pymol.IncentiveOnlyException()
+        if bool(amplitudes) != bool(phases):
+            raise pymol.CmdException('need either both or none of'
+                    ' "amplitudes" and "phases" arguments')
+
+        if not prefix:
+            prefix = os.path.basename(filename).rsplit('.', 1)[0]
+
+        amp_col = amplitudes.rsplit('/', 1)[-1] if amplitudes else ''
+        phase_col = phases.rsplit('/', 1)[-1] if phases else ''
+        weight_col = weights.rsplit('/', 1)[-1] if weights else ''
+
+        with _self.lockcm:
+            return _cmd.load_mtz(_self._COb, str(filename), str(prefix),
+                    str(amp_col), str(phase_col), str(weight_col),
+                    int(quiet))
 
     def loadall(pattern, group='', quiet=1, _self=cmd, **kwargs):
         '''

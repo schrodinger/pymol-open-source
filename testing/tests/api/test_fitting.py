@@ -102,3 +102,29 @@ def test_too_few_guide_atoms():
     cmd.create("m2", "gly")
     with pytest.raises(RuntimeError, match="fewer than 3 guide atoms"):
         cmd.usalign("gly", "m2")
+
+
+@pytest.mark.parametrize("method", ["align", "usalign"])
+def test_transform_moves_coordinates(method: str) -> None:
+    """At matrix_mode 0 the fit moves the coordinates, not the object TTT,
+    so alignment objects (drawn from raw coordinates) line up"""
+    cmd.load(test_utils.datafile("1oky-frag.pdb"), "m1")
+    cmd.create("m2", "m1")
+    cmd.alter_state(1, "m2", "(x, y, z) = (z + 12, y - 3, -x)")
+    getattr(cmd, method)("m2", "m1", object="aln")
+    numpy.testing.assert_allclose(
+        cmd.get_coordset("m2"), cmd.get_coordset("m1"), atol=1e-3)
+    assert cmd.get_object_ttt("m2") is None
+
+
+def test_matrix_mode_ttt() -> None:
+    """With matrix_mode 1 the fit goes into the object TTT, like align"""
+    cmd.load(test_utils.datafile("1oky-frag.pdb"), "m1")
+    cmd.create("m2", "m1")
+    cmd.set("matrix_mode", 1)
+    cmd.alter_state(1, "m2", "(x, y, z) = (z + 12, y - 3, -x)")
+    before = cmd.get_coordset("m2")
+    cmd.usalign("m2", "m1")
+    numpy.testing.assert_allclose(cmd.get_coordset("m2"), before)
+    assert cmd.get_object_ttt("m2") is not None
+    assert cmd.rms_cur("m2", "m1") < 0.05

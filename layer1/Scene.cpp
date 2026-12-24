@@ -2777,8 +2777,8 @@ int SceneLoadPNG(PyMOLGlobals * G, const char *fname, int movie_flag, int stereo
 #define SceneToggleTextShift DIP2PIXEL(4)
 #define SceneTextLeftMargin DIP2PIXEL(1)
 #ifndef _PYMOL_NOPY
-static void draw_button(int x2, int y2, int z, int w, int h, float *light, float *dark,
-                        float *inside , CGO *orthoCGO)
+static void draw_button(int x2, int y2, int z, int w, int h, const float* light,
+    const float* dark, const float* inside, CGO* orthoCGO)
 {
   if (orthoCGO){
     CGOColorv(orthoCGO, light);
@@ -2879,6 +2879,77 @@ void SceneSetNames(PyMOLGlobals * G, const std::vector<std::string> &list)
 
   OrthoDirty(G);
 }
+
+SceneImageDrawScope::SceneImageDrawScope(PyMOLGlobals* G)
+    : m_G(G)
+    , m_prev(G->Scene->DrawingForImage)
+{
+  G->Scene->DrawingForImage = true;
+  if (!m_prev && G->Scene->fullscreenButton) {
+    // the cached overlay has the close button in it
+    OrthoInvalidateDoDraw(G);
+  }
+}
+
+SceneImageDrawScope::~SceneImageDrawScope()
+{
+  CScene* I = m_G->Scene;
+  I->DrawingForImage = m_prev;
+  if (!m_prev && I->fullscreenButton) {
+    // the cached overlay and the frame left in the buffer have no close button
+    OrthoInvalidateDoDraw(m_G);
+    OrthoDirty(m_G);
+  }
+}
+
+#ifndef _PYMOL_NOPY
+/**
+ * @return true if the Qt main window is in full screen mode
+ */
+static bool SceneIsFullscreen(PyMOLGlobals* G)
+{
+  bool fullscreen = false;
+  pymol::onWindow([&fullscreen](PyObject* window) {
+    unique_PyObject_ptr result(
+        PyObject_CallMethod(window, "isFullScreen", nullptr));
+    if (result) {
+      fullscreen = PyObject_IsTrue(result.get()) == 1;
+    } else {
+      PyErr_Clear();
+    }
+  });
+  return fullscreen;
+}
+
+/**
+ * Draw a close button for leaving full screen mode in the top right corner
+ * of the scene, and remember where it is for SceneRelease.
+ */
+static void SceneDrawFullscreenButton(PyMOLGlobals* G, CGO* orthoCGO)
+{
+  CScene* I = G->Scene;
+  const int size = DIP2PIXEL(16);
+  const int left = I->rect.right - size;
+  const int bottom = I->rect.top - size;
+
+  I->fullscreenButton.emplace("X", true);
+  I->fullscreenButton->rect =
+      pymol::Rect<int>{left, I->rect.right, bottom, I->rect.top};
+
+  const float lightEdgeColor[3]{0.6F, 0.6F, 0.6F};
+  const float darkEdgeColor[3]{0.35F, 0.35F, 0.35F};
+  const float fillColor[3]{0.1F, 0.1F, 0.1F};
+  draw_button(left, bottom, 0, size, size, lightEdgeColor, darkEdgeColor,
+      fillColor, orthoCGO);
+
+  const float redTextColor[3]{1.0F, 0.1F, 0.1F};
+  TextSetColor(G, redTextColor);
+  TextSetPos2i(G, left + DIP2PIXEL(4), bottom + DIP2PIXEL(3));
+  for (char c : I->fullscreenButton->name) {
+    TextDrawChar(G, c, orthoCGO);
+  }
+}
+#endif
 
 
 /*========================================================================*/
@@ -3458,6 +3529,14 @@ void CScene::draw(CGO* orthoCGO) /* returns true if scene was drawn (using a cac
     } else {
       I->ButtonMargin = 0;
     }
+
+#ifndef _PYMOL_NOPY
+    if (!SceneIsFullscreen(G)) {
+      I->fullscreenButton.reset();
+    } else if (!I->DrawingForImage) {
+      SceneDrawFullscreenButton(G, orthoCGO);
+    }
+#endif
   }
   if(drawn)
     OrthoDrawWizardPrompt(G, orthoCGO); /* ugly hack necessitated because wizard
@@ -3686,329 +3765,157 @@ void SceneRovingChanged(PyMOLGlobals * G)
   I->RovingCleanupFlag = true;
 }
 
-static void SceneRovingCleanup(PyMOLGlobals * G)
+namespace
 {
-  CScene *I = G->Scene;
-  const char *s;
-  char buffer[OrthoLineLength];
+/** A representation that roving shows near the center of the view */
+struct RovingRep {
+  int radiusSetting; ///< radius; negative shows the rep outside of it
+  int repBit;
+};
 
-  I->RovingCleanupFlag = false;
+constexpr RovingRep ROVING_REPS[] = {
+    {cSetting_roving_sticks, cRepCylBit},
+    {cSetting_roving_lines, cRepLineBit},
+    {cSetting_roving_labels, cRepLabelBit},
+    {cSetting_roving_spheres, cRepSphereBit},
+    {cSetting_roving_cartoon, cRepCartoonBit},
+    {cSetting_roving_ribbon, cRepRibbonBit},
+    {cSetting_roving_nonbonded, cRepNonbondedBit},
+    {cSetting_roving_nb_spheres, cRepNonbondedSphereBit},
+};
 
-  s = SettingGet_s(G, nullptr, nullptr, cSetting_roving_selection);
+constexpr int ROVING_REPS_MASK = [] {
+  int mask = 0;
+  for (const auto& rep : ROVING_REPS) {
+    mask |= rep.repBit;
+  }
+  return mask;
+}();
 
-  sprintf(buffer, "cmd.hide('lines','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('sticks','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('spheres','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('ribbon','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('cartoon','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('labels','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('nonbonded','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
-  sprintf(buffer, "cmd.hide('nb_spheres','''%s''')", s);
-  PParse(G, buffer);
-  PFlush(G);
+/** A map that roving contours near the center of the view */
+struct RovingMap {
+  int nameSetting;
+  int levelSetting;
+  const char* meshName;
+  const char* surfaceName;
+};
+
+constexpr RovingMap ROVING_MAPS[] = {
+    {cSetting_roving_map1_name, cSetting_roving_map1_level, "rov_m1", "rov_s1"},
+    {cSetting_roving_map2_name, cSetting_roving_map2_level, "rov_m2", "rov_s2"},
+    {cSetting_roving_map3_name, cSetting_roving_map3_level, "rov_m3", "rov_s3"},
+};
+} // namespace
+
+/**
+ * @brief Prints the error of a failed roving step, if any.
+ * @param result result of the Executive call for that step
+ */
+template <typename T>
+static void SceneRovingReport(PyMOLGlobals* G, const pymol::Result<T>& result)
+{
+  if (!result) {
+    PRINTFB(G, FB_Scene, FB_Errors)
+    " Roving-Error: %s\n", result.error().what().c_str() ENDFB(G);
+  }
+}
+
+/**
+ * @brief Hides the roving representations in `roving_selection`.
+ */
+static void SceneRovingCleanup(PyMOLGlobals* G)
+{
+  G->Scene->RovingCleanupFlag = false;
+  const char* sele =
+      SettingGet_s(G, nullptr, nullptr, cSetting_roving_selection);
+  SceneRovingReport(
+      G, ExecutiveSetRepVisMaskFromSele(G, sele, ROVING_REPS_MASK, cVis_HIDE));
 }
 
 void SceneRovingUpdate(PyMOLGlobals * G)
 {
-  CScene *I = G->Scene;
-  char buffer[OrthoLineLength];
-  float sticks, lines, spheres, labels, ribbon, cartoon;
-  float polar_contacts, polar_cutoff, nonbonded, nb_spheres;
-  char byres[10] = "byres";
-  char not_[4] = "not";
-  char empty[1] = "";
-  char *p1;
-  char *p2;
-  const char *s;
-  int refresh_flag = false;
-  const char *name;
-  float level;
-  float isosurface, isomesh;
-
-  if(I->RovingDirtyFlag && ((UtilGetSeconds(G) - I->RovingLastUpdate) >
-                            fabs(SettingGetGlobal_f(G, cSetting_roving_delay)))) {
-
-    if(I->RovingCleanupFlag)
-      SceneRovingCleanup(G);
-
-    s = SettingGet_s(G, nullptr, nullptr, cSetting_roving_selection);
-    sticks = SettingGetGlobal_f(G, cSetting_roving_sticks);
-    lines = SettingGetGlobal_f(G, cSetting_roving_lines);
-    labels = SettingGetGlobal_f(G, cSetting_roving_labels);
-    spheres = SettingGetGlobal_f(G, cSetting_roving_spheres);
-    ribbon = SettingGetGlobal_f(G, cSetting_roving_ribbon);
-    cartoon = SettingGetGlobal_f(G, cSetting_roving_cartoon);
-    polar_contacts = SettingGetGlobal_f(G, cSetting_roving_polar_contacts);
-    polar_cutoff = SettingGetGlobal_f(G, cSetting_roving_polar_cutoff);
-    nonbonded = SettingGetGlobal_f(G, cSetting_roving_nonbonded);
-    nb_spheres = SettingGetGlobal_f(G, cSetting_roving_nb_spheres);
-
-    isomesh = SettingGetGlobal_f(G, cSetting_roving_isomesh);
-    isosurface = SettingGetGlobal_f(G, cSetting_roving_isosurface);
-
-    if(SettingGetGlobal_b(G, cSetting_roving_byres))
-      p2 = byres;
-    else
-      p2 = empty;
-
-    if(sticks != 0.0F) {
-      if(sticks < 0.0F) {
-        p1 = not_;
-        sticks = (float) fabs(sticks);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('sticks','''%s''');cmd.show('sticks','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, sticks);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(lines != 0.0F) {
-      if(lines < 0.0F) {
-        p1 = not_;
-        lines = (float) fabs(lines);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('lines','''%s''');cmd.show('lines','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, lines);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(labels != 0.0F) {
-      if(labels < 0.0F) {
-        p1 = not_;
-        labels = (float) fabs(labels);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('labels','''%s''');cmd.show('labels','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, labels);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(spheres != 0.0F) {
-      if(spheres < 0.0F) {
-        p1 = not_;
-        spheres = (float) fabs(spheres);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('spheres','''%s''');cmd.show('spheres','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, spheres);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(cartoon != 0.0F) {
-      if(cartoon < 0.0F) {
-        p1 = not_;
-        cartoon = (float) fabs(cartoon);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('cartoon','''%s''');cmd.show('cartoon','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, cartoon);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(ribbon != 0.0F) {
-      if(ribbon < 0.0F) {
-        p1 = not_;
-        ribbon = (float) fabs(ribbon);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('ribbon','''%s''');cmd.show('ribbon','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, ribbon);
-      PParse(G, buffer);
-      PFlush(G);
-
-      refresh_flag = true;
-    }
-
-    if(polar_contacts != 0.0F) {
-      int label_flag = 0;
-      if(polar_contacts < 0.0F) {
-        p1 = not_;
-        polar_contacts = (float) fabs(polar_contacts);
-      } else {
-        p1 = empty;
-      }
-      if(polar_cutoff < 0.0F) {
-        label_flag = true;
-        polar_cutoff = (float) fabs(polar_cutoff);
-      }
-      sprintf(buffer,
-              "cmd.delete('rov_pc');cmd.dist('rov_pc','%s & enabled & %s %s (center expand %1.3f)','same',%1.4f,mode=2,label=%d,quiet=2)",
-              s, p1, p2, polar_contacts, polar_cutoff, label_flag);
-      PParse(G, buffer);
-      PFlush(G);
-
-      refresh_flag = true;
-    }
-
-    if(nonbonded != 0.0F) {
-      if(nonbonded < 0.0F) {
-        p1 = not_;
-        nonbonded = (float) fabs(nonbonded);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('nonbonded','''%s''');cmd.show('nonbonded','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, nonbonded);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(nb_spheres != 0.0F) {
-      if(nb_spheres < 0.0F) {
-        p1 = not_;
-        nb_spheres = (float) fabs(nb_spheres);
-      } else {
-        p1 = empty;
-      }
-      sprintf(buffer,
-              "cmd.hide('nb_spheres','''%s''');cmd.show('nb_spheres','%s & enabled & %s %s (center expand %1.3f)')",
-              s, s, p1, p2, nb_spheres);
-      PParse(G, buffer);
-      PFlush(G);
-      refresh_flag = true;
-    }
-
-    if(isomesh != 0.0F) {
-      int auto_save;
-
-      auto_save = SettingGetGlobal_i(G, cSetting_auto_zoom);
-      SettingSetGlobal_i(G, cSetting_auto_zoom, 0);
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map1_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map1_level);
-            sprintf(buffer,
-                    "cmd.isomesh('rov_m1','%s',%8.6f,'center',%1.3f)",
-                    name, level, isomesh);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map2_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map2_level);
-            sprintf(buffer,
-                    "cmd.isomesh('rov_m2','%s',%8.6f,'center',%1.3f)",
-                    name, level, isomesh);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map3_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map3_level);
-            sprintf(buffer,
-                    "cmd.isomesh('rov_m3','%s',%8.6f,'center',%1.3f)",
-                    name, level, isomesh);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-      SettingSetGlobal_i(G, cSetting_auto_zoom, auto_save);
-    }
-
-    if(isosurface != 0.0F) {
-      int auto_save;
-
-      auto_save = SettingGetGlobal_i(G, cSetting_auto_zoom);
-      SettingSetGlobal_i(G, cSetting_auto_zoom, 0);
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map1_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map1_level);
-            sprintf(buffer,
-                    "cmd.isosurface('rov_s1','%s',%8.6f,'center',%1.3f)",
-                    name, level, isosurface);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map2_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map2_level);
-            sprintf(buffer,
-                    "cmd.isosurface('rov_s2','%s',%8.6f,'center',%1.3f)",
-                    name, level, isosurface);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-
-      name = SettingGet_s(G, nullptr, nullptr, cSetting_roving_map3_name);
-      if(name)
-        if(name[0])
-          if(ExecutiveFindObjectByName(G, name)) {
-            level = SettingGetGlobal_f(G, cSetting_roving_map3_level);
-            sprintf(buffer,
-                    "cmd.isosurface('rov_s3','%s',%8.6f,'center',%1.3f)",
-                    name, level, isosurface);
-            PParse(G, buffer);
-            PFlush(G);
-            refresh_flag = true;
-          }
-      SettingSetGlobal_i(G, cSetting_auto_zoom, auto_save);
-    }
-
-    if(refresh_flag) {
-      PParse(G, "cmd.refresh()");
-      PFlush(G);
-    }
-
-    I->RovingLastUpdate = UtilGetSeconds(G);
-    I->RovingDirtyFlag = false;
+  CScene* I = G->Scene;
+  if (!I->RovingDirtyFlag ||
+      UtilGetSeconds(G) - I->RovingLastUpdate <=
+          std::fabs(SettingGetGlobal_f(G, cSetting_roving_delay))) {
+    return;
   }
+
+  if (I->RovingCleanupFlag) {
+    SceneRovingCleanup(G);
+  }
+
+  // Setting strings come from session files: call the Executive directly,
+  // never build commands from them.
+  const char* sele =
+      SettingGet_s(G, nullptr, nullptr, cSetting_roving_selection);
+  const char* byres =
+      SettingGetGlobal_b(G, cSetting_roving_byres) ? "byres" : "";
+  auto nearCenter = [&](float radius) {
+    return pymol::string_format("%s & enabled & %s %s (center expand %.3f)",
+        sele, radius < 0.0F ? "not" : "", byres, std::fabs(radius));
+  };
+  bool refresh = false;
+
+  for (const auto& rep : ROVING_REPS) {
+    const float radius = SettingGetGlobal_f(G, rep.radiusSetting);
+    if (radius == 0.0F) {
+      continue;
+    }
+    SceneRovingReport(
+        G, ExecutiveSetRepVisMaskFromSele(G, sele, rep.repBit, cVis_HIDE));
+    SceneRovingReport(G, ExecutiveSetRepVisMaskFromSele(
+                             G, nearCenter(radius), rep.repBit, cVis_SHOW));
+    refresh = true;
+  }
+
+  if (const float radius =
+          SettingGetGlobal_f(G, cSetting_roving_polar_contacts);
+      radius != 0.0F) {
+    const float cutoff = SettingGetGlobal_f(G, cSetting_roving_polar_cutoff);
+    const auto sele1 = "(" + nearCenter(radius) + ")";
+    ExecutiveDelete(G, "rov_pc");
+    SceneRovingReport(
+        G, ExecutiveDistance(G, "rov_pc", sele1.c_str(), cKeywordSame,
+               /*mode=*/2, std::fabs(cutoff), /*labels=*/cutoff < 0.0F,
+               /*quiet=*/2, /*reset=*/0, /*state=*/-1, /*zoom=*/0));
+    refresh = true;
+  }
+
+  for (const bool surface : {false, true}) {
+    const float buffer = SettingGetGlobal_f(
+        G, surface ? cSetting_roving_isosurface : cSetting_roving_isomesh);
+    if (buffer == 0.0F) {
+      continue;
+    }
+    const int autoZoom = SettingGetGlobal_i(G, cSetting_auto_zoom);
+    SettingSetGlobal_i(G, cSetting_auto_zoom, 0);
+    for (const auto& map : ROVING_MAPS) {
+      const char* name = SettingGet_s(G, nullptr, nullptr, map.nameSetting);
+      if (!name || !name[0] || !ExecutiveFindObjectByName(G, name)) {
+        continue;
+      }
+      const float level = SettingGetGlobal_f(G, map.levelSetting);
+      SceneRovingReport(
+          G, surface ? ExecutiveIsosurfaceEtc(G, map.surfaceName, name, level,
+                           "center", buffer, /*state=*/0, /*carve=*/0.0F,
+                           /*map_state=*/-1, /*side=*/1, /*quiet=*/1,
+                           /*surf_mode=*/3)
+                     : ExecutiveIsomeshEtc(G, map.meshName, name, level,
+                           "center", buffer, /*state=*/0, /*carve=*/0.0F,
+                           /*map_state=*/-1, /*quiet=*/1, /*mesh_mode=*/0,
+                           /*alt_lvl=*/level));
+      refresh = true;
+    }
+    SettingSetGlobal_i(G, cSetting_auto_zoom, autoZoom);
+  }
+
+  if (refresh) {
+    SceneInvalidate(G);
+  }
+
+  I->RovingLastUpdate = UtilGetSeconds(G);
+  I->RovingDirtyFlag = false;
 }
 
 /**
@@ -4094,19 +4001,26 @@ static void SceneImage(PyMOLGlobals* G, const Extent2D& extent, int antialias,
 
 bool SceneDeferImage(PyMOLGlobals* G, const Extent2D& extent,
     const char* filename, int antialias, float dpi, int format, int quiet,
-    pymol::Image* out_img)
+    std::shared_ptr<pymol::Image> out_img)
 {
   std::string filenameStr = filename ? filename : "";
-  std::function<void()> deferred = [=]() {
-    SceneImage(G, extent, antialias, dpi, format, quiet, out_img, filenameStr);
-  };
 
   if (G->ValidContext) {
-    deferred();
+    SceneImage(
+        G, extent, antialias, dpi, format, quiet, out_img.get(), filenameStr);
     return false;
   }
 
-  OrthoDefer(G, std::move(deferred));
+  const bool has_out_img = out_img != nullptr;
+  std::weak_ptr<pymol::Image> weak_img = out_img;
+  OrthoDefer(G, [=]() {
+    auto img = weak_img.lock();
+    if (has_out_img && !img) {
+      return; // nobody is interested in the image anymore
+    }
+    SceneImage(
+        G, extent, antialias, dpi, format, quiet, img.get(), filenameStr);
+  });
   return true;
 }
 
@@ -4121,6 +4035,17 @@ static int SceneDeferClickWhen(Block * block, int button, int x, int y, double w
   PyMOLGlobals *G = block->m_G;
   std::function<void()> deferred = [=]() {
     SceneClick(block, button, x, y, mod, when);
+  };
+  OrthoDefer(G, std::move(deferred));
+  return 1;
+}
+
+int CScene::mouseMove(int x, int y, int mod)
+{
+  PyMOLGlobals* G = m_G;
+  auto when = UtilGetSeconds(G);
+  std::function<void()> deferred = [=]() {
+    SceneMouseMove(this, x, y, mod, when);
   };
   OrthoDefer(G, std::move(deferred));
   return 1;

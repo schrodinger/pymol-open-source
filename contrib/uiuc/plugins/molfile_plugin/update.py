@@ -24,6 +24,7 @@ blacklist = [
     'webpdbplugin',     # tcl dependent
     'tngplugin',        # requires Gromacs TNG library
     'dmsplugin',        # requires sqlite3
+    'plyplugin',        # ply.c license forbids selling; PyMOL reads PLY itself
 ]
 
 for in_file in sorted(os.listdir(molfile_src_path)):
@@ -57,9 +58,6 @@ for in_file in sorted(os.listdir(molfile_src_path)):
             # no including of hash.c, inthash.c like header files
             if line.startswith(b'#define VMDPLUGIN_STATIC'):
                 continue
-
-            # included, don't compile separatly
-            line = line.replace(b'"ply.c"', b'"ply_c.h"')
 
             g.write(line)
 
@@ -111,9 +109,9 @@ with open("src/PlugIOManagerInit.c", 'w') as g:
 
 if True:
     os.system("/bin/cp %s/*.h* src/"%molfile_src_path)
+    os.system("/bin/rm -f src/ply.h")  # only used by plyplugin
     os.system("/bin/cp %s/hash.c src/"%molfile_src_path)
     os.system("/bin/cp %s/inthash.c src/" % molfile_src_path)
-    os.system("/bin/cp %s/ply.c src/ply_c.h" % molfile_src_path) # included
     os.system("/bin/cp %s/../../include/*.h ../include/" % molfile_src_path)
     os.system("/bin/cp %s/../LICENSE ./" % molfile_src_path)
 

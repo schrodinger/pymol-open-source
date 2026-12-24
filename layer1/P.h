@@ -25,6 +25,8 @@ Z* -------------------------------------------------------------------
 
 #include "pymol/zstring_view.h"
 
+#include <functional>
+
 #define cLockAPI 1
 #define cLockInbox 2
 #define cLockOutbox 3
@@ -305,6 +307,14 @@ public:
  */
 
 unique_PyObject_ptr_auto_gil make_auto_gil(PyObject* obj);
+
+/**
+ * Calls a function with the Qt main window (`pmg_qt.pymol_qt_gui.window`)
+ * if the Qt GUI is running. Imports nothing, so it is cheap to call while
+ * drawing, and does nothing without the Qt GUI. Acquires the GIL.
+ * @param onWindow function to call with the window object (borrowed)
+ */
+void onWindow(const std::function<void(PyObject*)>& onWindow);
 
 } // namespace pymol
 

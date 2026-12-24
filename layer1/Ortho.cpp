@@ -15,6 +15,7 @@ I* Additional authors of this source file include:
 Z* -------------------------------------------------------------------
 */
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <queue>
@@ -93,7 +94,8 @@ public:
   double BusyLast{}, BusyLastUpdate{};
   int BusyStatus[4]{};
   char BusyMessage[255]{};
-  char* WizardPromptVLA{};
+  std::vector<std::string> WizardPromptVec{};
+  std::string InfoBoxText{};
   int SplashFlag{};
   int HaveSeqViewer{};
   BlockRect LoopRect{};
@@ -311,11 +313,29 @@ void OrthoFakeDrag(PyMOLGlobals* G)
 
 /*========================================================================*/
 
-void OrthoSetWizardPrompt(PyMOLGlobals* G, char* vla)
+void OrthoSetWizardPrompt(PyMOLGlobals* G, std::vector<std::string> strs)
 {
   COrtho* I = G->Ortho;
-  VLAFreeP(I->WizardPromptVLA);
-  I->WizardPromptVLA = vla;
+  I->WizardPromptVec = std::move(strs);
+}
+
+/**
+ * Sets the text for the on-screen information box from a std::string.
+ * This function populates the information box text, creating a block of
+ * C-style strings. It sets the ortho as dirty
+ * @param G A pointer to the global PyMOL context.
+ * @param text The string to display. Newlines will be treated as line breaks.
+ */
+void OrthoSetInfoTextFromString(PyMOLGlobals* G, std::string text)
+{
+  COrtho* I = G->Ortho;
+  if (I->InfoBoxText == text) {
+    return;
+  }
+  I->InfoBoxText = std::move(text);
+
+  OrthoInvalidateDoDraw(G);
+  OrthoDirty(G);
 }
 
 /*========================================================================*/
@@ -2123,140 +2143,208 @@ void OrthoRenderCGO(PyMOLGlobals* G)
 }
 /*========================================================================*/
 
+constexpr std::size_t COLOR_CODE_LEN = 4;
+
+/**
+ * @brief Draws prompt text (and its background in prompt mode 1)
+ * @param text lines to draw, which may contain color codes
+ * @param rect box to draw into, see AdjustPromptRect
+ * @param prompt_mode the current wizard_prompt_mode
+ * @param orthoCGO the CGO to render into, or nullptr for immediate mode
+ */
+static void OrthoDrawPromptImpl(PyMOLGlobals* G,
+    const std::vector<std::string>& text, const BlockRect& rect,
+    int prompt_mode, CGO* orthoCGO)
+{
+  auto I = G->Ortho;
+
+  auto gui_mode =
+      SettingGet<InternalGUIMode>(cSetting_internal_gui_mode, G->Setting);
+
+  float* text_color = I->WizardTextColor;
+
+  float black[3] = {0.0F, 0.0F, 0.0F};
+  if (gui_mode != InternalGUIMode::Default) {
+    text_color = black;
+  }
+
+  if (prompt_mode == 1) {
+    if (orthoCGO) {
+      if (gui_mode != InternalGUIMode::Default) {
+        CGOColor(orthoCGO, 1.0, 1.0F, 1.0F);
+      } else {
+        CGOColorv(orthoCGO, I->WizardBackColor);
+      }
+      CGOBegin(orthoCGO, GL_TRIANGLE_STRIP);
+      CGOVertex(orthoCGO, rect.right, rect.top, 0.f);
+      CGOVertex(orthoCGO, rect.right, rect.bottom, 0.f);
+      CGOVertex(orthoCGO, rect.left, rect.top, 0.f);
+      CGOVertex(orthoCGO, rect.left, rect.bottom, 0.f);
+      CGOEnd(orthoCGO);
+#ifndef PURE_OPENGL_ES_2
+    } else {
+      if (gui_mode != InternalGUIMode::Default) {
+        glColor3f(1.0, 1.0F, 1.0F);
+      } else {
+        glColor3fv(I->WizardBackColor);
+      }
+      glBegin(GL_POLYGON);
+      glVertex2i(rect.right, rect.top);
+      glVertex2i(rect.right, rect.bottom);
+      glVertex2i(rect.left, rect.bottom);
+      glVertex2i(rect.left, rect.top);
+      glEnd();
+#endif
+    }
+  }
+  if (orthoCGO) {
+    CGOColorv(orthoCGO, text_color);
+  }
+#ifndef PURE_OPENGL_ES_2
+  else {
+    glColor3fv(text_color);
+  }
+#endif
+
+  int x = rect.left + cWizardBorder;
+  int y = rect.top - (cWizardBorder + cOrthoLineHeight);
+
+  TextSetColor(G, text_color);
+  TextSetPos2i(G, x, y);
+  /* set the char color, position the characters and draw the text */
+  for (const auto& line : text) {
+    for (std::size_t i = 0; i < line.size(); i++) {
+      if (TextSetColorFromCode(G, &line[i], text_color)) {
+        // skip color code
+        i += COLOR_CODE_LEN - 1;
+        continue;
+      }
+      TextDrawChar(G, line[i], orthoCGO);
+    }
+    y -= cOrthoLineHeight;
+    TextSetPos2i(G, x, y);
+  }
+}
+
+enum class PromptExpandVertical { Up, Down };
+
+enum class PromptExpandHorizontal { Left, Right };
+
+/**
+ * @brief Adjusts the prompt rectangle for drawing
+ * @param text the text to be drawn
+ * @param prompt_mode the current prompt mode
+ * @param rect[inout] the rectangle to adjust
+ * @param expandVertical the vertical expansion direction
+ * @param expandHorizontal the horizontal expansion direction
+ */
+static void AdjustPromptRect(PyMOLGlobals* G,
+    const std::vector<std::string>& text, int prompt_mode, BlockRect& rect,
+    PromptExpandVertical expandVertical,
+    PromptExpandHorizontal expandHorizontal)
+{
+  auto I = G->Ortho;
+
+  /* determine the coordinates from which to draw the text;
+   * need to make adjustments for the sequence viewer */
+
+  if (I->HaveSeqViewer) {
+    if (!SettingGet<bool>(G, cSetting_seq_view_location)) {
+      rect.top -= SeqGetHeight(G);
+    }
+  }
+
+  if (prompt_mode != 3) {
+    if (expandVertical == PromptExpandVertical::Down) {
+      rect.top -= cWizardTopMargin;
+    } else {
+      rect.bottom += cWizardTopMargin;
+    }
+    if (expandHorizontal == PromptExpandHorizontal::Right) {
+      rect.left = cWizardLeftMargin;
+    } else {
+      rect.right -= cWizardLeftMargin;
+    }
+  } else {
+    if (expandVertical == PromptExpandVertical::Down) {
+      rect.top -= 1;
+    } else {
+      rect.bottom += 1;
+    }
+    if (expandHorizontal == PromptExpandHorizontal::Right) {
+      rect.left = 1;
+    } else {
+      rect.right -= 1;
+    }
+  }
+
+  /* count max line length; it's strlen - X,
+   * where X is 4*n, where n is the number
+   * of colors in the text label */
+  // counts characters but ignores color code
+  auto char_count = [](const std::string& str) {
+    int count = 0;
+    for (std::size_t i = 0; i < str.size(); ++i) {
+      if (TextStartsWithColorCode(&str[i])) {
+        i += COLOR_CODE_LEN - 1; // skip color code
+      } else {
+        count++;
+      }
+    }
+    return count;
+  };
+
+  int maxLen = 0;
+  for (const auto& line : text) {
+    maxLen = std::max(maxLen, char_count(line));
+  }
+
+  const int nLine = static_cast<int>(text.size());
+  if (expandVertical == PromptExpandVertical::Down) {
+    rect.bottom = rect.top - (nLine * cOrthoLineHeight + 2 * cWizardBorder) - 2;
+  } else {
+    rect.top = rect.bottom + (nLine * cOrthoLineHeight + 2 * cWizardBorder) + 2;
+  }
+
+  if (expandHorizontal == PromptExpandHorizontal::Left) {
+    rect.left = rect.right - cOrthoCharWidth * maxLen - 2 * cWizardBorder - 1;
+  } else {
+    rect.right = rect.left + cOrthoCharWidth * maxLen + 2 * cWizardBorder + 1;
+  }
+}
+
+/**
+ * @brief Draws the wizard prompt
+ * @param orthoCGO the CGO to render into
+ */
 void OrthoDrawWizardPrompt(PyMOLGlobals* G, CGO* orthoCGO)
 {
   /* assumes PMGUI */
+  auto I = G->Ortho;
 
-  COrtho* I = G->Ortho;
+  int prompt_mode = SettingGet<int>(G, cSetting_wizard_prompt_mode);
 
-  char *vla, *p;
-  int nLine;
-  int x, y;
-  int nChar, c, ll;
-  int maxLen;
-  BlockRect rect;
-  int prompt_mode = SettingGetGlobal_i(G, cSetting_wizard_prompt_mode);
-  auto gui_mode =
-      SettingGet<InternalGUIMode>(cSetting_internal_gui_mode, G->Setting);
-  float* text_color = I->WizardTextColor;
-  float black[3] = {0.0F, 0.0F, 0.0F};
+  if (!I->WizardPromptVec.empty() && prompt_mode) {
+    BlockRect promptRect{};
+    promptRect.top = I->Height;
+    AdjustPromptRect(G, I->WizardPromptVec, prompt_mode, promptRect,
+        PromptExpandVertical::Down, PromptExpandHorizontal::Right);
+    OrthoDrawPromptImpl(
+        G, I->WizardPromptVec, promptRect, prompt_mode, orthoCGO);
+  }
 
-  if (I->WizardPromptVLA && prompt_mode) {
-    vla = I->WizardPromptVLA;
-
-    if (gui_mode != InternalGUIMode::Default)
-      text_color = black;
-    nLine = UtilCountStringVLA(vla);
-    if (nLine) {
-      nChar = VLAGetSize(I->WizardPromptVLA);
-
-      /* count max line length; it's strlen - X,
-       * where X is 4*n, where n is the number
-       * of colors in the text label */
-
-      maxLen = 0;
-      p = vla;
-      ll = 0;
-      c = nChar;
-      while (c > 0) {
-        if (!*p) {
-          if (maxLen < ll)
-            maxLen = ll;
-          ll = 0;
-          p++;
-          c--;
-        } else if (TextStartsWithColorCode(p)) {
-          p += 4;
-          c -= 4;
-        } else {
-          ll++;
-          p++;
-          c--;
-        }
-      }
-
-      /* determine the coordinates from which to draw the text;
-       * need to make adjustments for the sequence viewer */
-
-      rect.top = I->Height;
-      if (I->HaveSeqViewer)
-        if (!SettingGetGlobal_b(G, cSetting_seq_view_location)) {
-          rect.top -= SeqGetHeight(G);
-        }
-
-      if (prompt_mode != 3) {
-        rect.top -= cWizardTopMargin;
-        rect.left = cWizardLeftMargin;
-      } else {
-        rect.top -= 1;
-        rect.left = 1;
-      }
-
-      rect.bottom =
-          rect.top - (nLine * cOrthoLineHeight + 2 * cWizardBorder) - 2;
-      rect.right = rect.left + cOrthoCharWidth * maxLen + 2 * cWizardBorder + 1;
-
-      if (prompt_mode == 1) {
-        if (orthoCGO) {
-          if (gui_mode != InternalGUIMode::Default) {
-            CGOColor(orthoCGO, 1.0, 1.0F, 1.0F);
-          } else {
-            CGOColorv(orthoCGO, I->WizardBackColor);
-          }
-          CGOBegin(orthoCGO, GL_TRIANGLE_STRIP);
-          CGOVertex(orthoCGO, rect.right, rect.top, 0.f);
-          CGOVertex(orthoCGO, rect.right, rect.bottom, 0.f);
-          CGOVertex(orthoCGO, rect.left, rect.top, 0.f);
-          CGOVertex(orthoCGO, rect.left, rect.bottom, 0.f);
-          CGOEnd(orthoCGO);
-        } else {
-          if (gui_mode != InternalGUIMode::Default) {
-            glColor3f(1.0, 1.0F, 1.0F);
-          } else {
-            glColor3fv(I->WizardBackColor);
-          }
-          glBegin(GL_POLYGON);
-          glVertex2i(rect.right, rect.top);
-          glVertex2i(rect.right, rect.bottom);
-          glVertex2i(rect.left, rect.bottom);
-          glVertex2i(rect.left, rect.top);
-          glEnd();
-        }
-      }
-      if (orthoCGO)
-        CGOColorv(orthoCGO, text_color);
-      else
-        glColor3fv(text_color);
-
-      x = rect.left + cWizardBorder;
-      y = rect.top - (cWizardBorder + cOrthoLineHeight);
-
-      vla = I->WizardPromptVLA;
-
-      /* count max line length */
-
-      TextSetColor(G, text_color);
-      TextSetPos2i(G, x, y);
-      p = vla;
-      ll = 0;
-      c = nChar;
-      /* set the char color, position the characters and draw the text */
-      while (c > 0) {
-        if (TextSetColorFromCode(G, p, text_color)) {
-          p += 4;
-          c -= 4;
-        }
-        if (c--) {
-          if (*p) {
-            TextDrawChar(G, *p, orthoCGO);
-          }
-          if (!*(p++)) {
-            y = y - cOrthoLineHeight;
-            TextSetPos2i(G, x, y);
-          }
-        }
-      }
+  if (!I->InfoBoxText.empty()) {
+    BlockRect infoBoxRect{};
+    infoBoxRect.bottom = I->TextBottom;
+    infoBoxRect.right = I->Width;
+    if (SettingGet<bool>(G, cSetting_internal_gui)) {
+      infoBoxRect.right -=
+          DIP2PIXEL(SettingGet<int>(G, cSetting_internal_gui_width));
     }
+    const std::vector<std::string> infoArr{I->InfoBoxText};
+    AdjustPromptRect(G, infoArr, prompt_mode, infoBoxRect,
+        PromptExpandVertical::Up, PromptExpandHorizontal::Left);
+    OrthoDrawPromptImpl(G, infoArr, infoBoxRect, prompt_mode, orthoCGO);
   }
 }
 
@@ -2597,6 +2685,11 @@ int OrthoDrag(PyMOLGlobals* G, int x, int y, int mod)
   } else if (I->ClickedIn) {
     block = I->ClickedIn;
     handled = block->drag(x, y, mod);
+  } else {
+    block = G->Ortho->findBlock(x, y);
+    if (block != nullptr) {
+      block->mouseMove(x, y, mod);
+    }
   }
   if (handled &&
       block !=
@@ -2716,7 +2809,6 @@ int OrthoInit(PyMOLGlobals* G, int showSplash)
     I->HistoryLine = 0;
     I->HistoryView = 0;
     I->Line[I->CurLine & OrthoSaveLines][I->CurChar] = 0;
-    I->WizardPromptVLA = nullptr;
     I->SplashFlag = false;
     I->ShowLines = 1;
     I->Saved[0] = 0;
@@ -2764,7 +2856,6 @@ void OrthoFree(PyMOLGlobals* G)
 {
   COrtho* I = G->Ortho;
 
-  VLAFreeP(I->WizardPromptVLA);
   PopFree(G);
   {
     I->cmdActiveQueue = nullptr;
@@ -3129,7 +3220,10 @@ static pymol::Result<pymol::Image> OrthoMakeSizedImage(
   // Save before we change scene extents in OrthoDrawSizedTile
   auto currSceneExtent = SceneGetExtent(G);
 
-  OrthoDrawSizedTiles(G, extent, final_image);
+  {
+    SceneImageDrawScope forImage(G);
+    OrthoDrawSizedTiles(G, extent, final_image);
+  }
 
   if (saveExtent) {
     OrthoSetExtent(G, *saveExtent);
@@ -3141,8 +3235,8 @@ static pymol::Result<pymol::Image> OrthoMakeSizedImage(
 }
 
 pymol::Result<bool> OrthoDeferImage(PyMOLGlobals* G, Extent2D extent, const char* filename,
-    int antialias, float dpi, int format, int quiet, pymol::Image* out_img,
-    bool with_overlay)
+    int antialias, float dpi, int format, int quiet,
+    std::shared_ptr<pymol::Image> out_img, bool with_overlay)
 {
   std::string filename_str = filename ? filename : "";
   std::function<void()> deferred = [=]() {
