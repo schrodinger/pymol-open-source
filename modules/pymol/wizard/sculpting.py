@@ -205,11 +205,13 @@ class Sculpting(Wizard):
         self.clear()
 
     def get_prompt(self):
-        self.prompt = None
+        self.prompt = []
         if self.status == NO_SELECTIONS:
             self.prompt = [ 'Please pick the center atom...']
         if self.error is not None:
             self.prompt.append(self.error)
+        if not self.prompt:
+            self.prompt = None
         return self.prompt
 
     def do_pick(self,bondFlag):
