@@ -334,9 +334,9 @@ class TestViewing(testing.PyMOLTestCase):
         cmd.stereo('swap')
         self.assertAlmostEqual(cmd.get_setting_float('stereo_shift'), -shift)
 
-    def _fullscreen_window(self):
+    def _qt_window(self):
         '''
-        Qt main window helpers for the full screen tests.
+        Qt main window helpers for the GUI tests. Skips without the Qt GUI.
 
         :return: (window, widget, settle, set_fullscreen)
         '''
@@ -376,7 +376,7 @@ class TestViewing(testing.PyMOLTestCase):
         Full screen hides the menu bar; a close button in the top right
         corner of the viewport leaves full screen (PYMOL-5233).
         '''
-        win, widget, settle, set_fullscreen = self._fullscreen_window()
+        win, widget, settle, set_fullscreen = self._qt_window()
         try:
             set_fullscreen(True)
             self.assertTrue(win.isFullScreen())
@@ -399,7 +399,7 @@ class TestViewing(testing.PyMOLTestCase):
         The full screen close button is drawn on screen but left out of
         images saved with png, with and without a size.
         '''
-        win, widget, settle, set_fullscreen = self._fullscreen_window()
+        win, widget, settle, set_fullscreen = self._qt_window()
         red = (255, 26, 26)  # color of the "X"
 
         def screen_has_red():
@@ -426,6 +426,56 @@ class TestViewing(testing.PyMOLTestCase):
         finally:
             set_fullscreen(False)
             cmd.set('internal_gui', 1)
+
+    @testing.requires('gui')
+    def testDrawIntoNewHostFramebuffer(self):
+        '''
+        The host may recreate its framebuffer object under a new name, as
+        QOpenGLWidget does on resize with drivers that don't reuse GL names
+        (Mesa < 25.2). Drawing must go to the framebuffer bound when the draw
+        starts, not the one bound at startup (PYMOL-5390).
+        '''
+        from pymol.Qt import QtCore, QtGui, QtOpenGL
+        win, widget, settle, _ = self._qt_window()
+        fbo_class = getattr(QtOpenGL, 'QOpenGLFramebufferObject', None) or \
+                QtGui.QOpenGLFramebufferObject
+
+        def red_fraction(img):
+            n = red = 0
+            for x in range(0, img.width(), 7):
+                for y in range(0, img.height(), 7):
+                    c = img.pixelColor(x, y)
+                    n += 1
+                    red += c.red() > 200 and c.green() < 60 and c.blue() < 60
+            return red / n
+
+        cmd.bg_color('red')
+        settle()
+        self.assertGreater(red_fraction(widget.grabFramebuffer()), 0.25)
+
+        scale = widget.devicePixelRatioF()
+        size = QtCore.QSize(int(widget.width() * scale),
+                            int(widget.height() * scale))
+        widget.makeCurrent()
+        try:
+            # a new framebuffer, bound the way QOpenGLWidget binds its own
+            # before paintGL
+            fbo = fbo_class(size)
+            self.assertNotEqual(fbo.handle(), widget.defaultFramebufferObject())
+            fbo.bind()
+            widget.pymol.draw()
+            fbo.release()
+            image = fbo.toImage()
+            del fbo
+        finally:
+            widget.doneCurrent()
+
+        self.assertGreater(red_fraction(image), 0.25,
+                'frame not drawn into the bound framebuffer')
+
+        # and back to the widget's own framebuffer
+        settle()
+        self.assertGreater(red_fraction(widget.grabFramebuffer()), 0.25)
 
     def testTurn(self):
         cmd.turn('z', 90)
