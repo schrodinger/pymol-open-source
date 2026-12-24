@@ -520,7 +520,7 @@ SEE ALSO
         if not source: # 0 means use current frame
             source = _self.get_frame() - 1
         elif source<0:
-            source = _self.count_sources() + 1 + source
+            source = cur_len + source
             if (count>0) and (source + count) > cur_len:
                 source = cur_len - count
         else:
@@ -528,7 +528,7 @@ SEE ALSO
         if not target: # 0 means use current frame
             target = _self.get_frame() - 1
         elif target<0:
-            target = _self.count_targets() + 1 + target
+            target = cur_len + target
             if (count>0) and (target + count) > cur_len:
                 target = cur_len - count
         else:
@@ -566,7 +566,7 @@ SEE ALSO
         if not source: # 0 means use current frame
             source = _self.get_frame() - 1
         elif source<0:
-            source = _self.count_sources() + 1 + source
+            source = cur_len + source
             if (count>0) and (source + count) > cur_len:
                 source = cur_len - count
         else:
@@ -574,7 +574,7 @@ SEE ALSO
         if not target: # 0 means use current frame
             target = _self.get_frame() - 1
         elif target<0:
-            target = _self.count_targets() + 1 + target
+            target = cur_len + target
             if (count>0) and (target + count) > cur_len:
                 target = cur_len - count
         else:

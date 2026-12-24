@@ -5,7 +5,29 @@ class TestMoving(testing.PyMOLTestCase):
 
     def prep_movie(self):
         cmd.mset("1x60")
-    
+
+    def prep_numbered_movie(self):
+        # 10 frames, where frame N shows state N and runs command "N"
+        cmd.mset("1 -10")
+        for frame in range(1, 11):
+            cmd.mdo(frame, "stored.moving_cmd = %d" % frame)
+
+    def get_frame_commands(self):
+        # For each frame, the number its movie command stores (0 = no command)
+        commands = []
+        for frame in range(1, cmd.count_frames() + 1):
+            stored.moving_cmd = 0
+            cmd.frame(frame, trigger=1)
+            commands.append(stored.moving_cmd)
+        return commands
+
+    def get_frame_states(self):
+        states = []
+        for frame in range(1, cmd.count_frames() + 1):
+            cmd.frame(frame)
+            states.append(int(cmd.get("state")))
+        return states
+
     def testAccept(self):
         cmd.accept
         self.skipTest("TODO")
@@ -135,9 +157,26 @@ class TestMoving(testing.PyMOLTestCase):
         cmd.mclear
         self.skipTest("TODO")
 
-    def testMcopy(self):
-        cmd.mcopy
-        self.skipTest("TODO")
+    @testing.foreach(
+        # target, source, count, expected commands of frames 1-10
+        (2, 9, 1, [1, 9, 3, 4, 5, 6, 7, 8, 9, 10]),
+        # negative source
+        (2, -1, 1, [1, 10, 3, 4, 5, 6, 7, 8, 9, 10]),
+        (2, -3, 2, [1, 8, 9, 4, 5, 6, 7, 8, 9, 10]),
+        # negative target
+        (-1, 2, 1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 2]),
+        (-3, 2, 2, [1, 2, 3, 4, 5, 6, 7, 2, 3, 10]),
+        # both negative
+        (-10, -1, 1, [10, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        # range past the end is shifted back to fit
+        (2, -1, 2, [1, 9, 10, 4, 5, 6, 7, 8, 9, 10]),
+        (-1, 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 2, 3]),
+    )
+    def testMcopy(self, target, source, count, commands):
+        self.prep_numbered_movie()
+        cmd.mcopy(target, source, count)
+        self.assertEqual(cmd.count_frames(), 10)
+        self.assertEqual(self.get_frame_commands(), commands)
 
     def testMdelete(self):
         cmd.mset("1x10 1 -10 10 -1")
@@ -186,9 +225,35 @@ class TestMoving(testing.PyMOLTestCase):
         cmd.mmatrix
         self.skipTest("TODO")
 
-    def testMmove(self):
-        cmd.mmove
-        self.skipTest("TODO")
+    @testing.foreach(
+        # target, source, count, expected commands and states of frames 1-10
+        (2, 9, 1, [1, 9, 3, 4, 5, 6, 7, 8, 0, 10],
+                  [1, 9, 3, 4, 5, 6, 7, 8, 9, 10]),
+        # negative source
+        (2, -1, 1, [1, 10, 3, 4, 5, 6, 7, 8, 9, 0],
+                   [1, 10, 3, 4, 5, 6, 7, 8, 9, 10]),
+        (2, -3, 2, [1, 8, 9, 4, 5, 6, 7, 0, 0, 10],
+                   [1, 8, 9, 4, 5, 6, 7, 8, 9, 10]),
+        # negative target
+        (-1, 2, 1, [1, 0, 3, 4, 5, 6, 7, 8, 9, 2],
+                   [1, 2, 3, 4, 5, 6, 7, 8, 9, 2]),
+        (-3, 2, 2, [1, 0, 0, 4, 5, 6, 7, 2, 3, 10],
+                   [1, 2, 3, 4, 5, 6, 7, 2, 3, 10]),
+        # both negative
+        (-10, -1, 1, [10, 2, 3, 4, 5, 6, 7, 8, 9, 0],
+                     [10, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        # range past the end is shifted back to fit
+        (2, -1, 2, [1, 9, 10, 4, 5, 6, 7, 8, 0, 0],
+                   [1, 9, 10, 4, 5, 6, 7, 8, 9, 10]),
+        (-1, 2, 2, [1, 0, 0, 4, 5, 6, 7, 8, 2, 3],
+                   [1, 2, 3, 4, 5, 6, 7, 8, 2, 3]),
+    )
+    def testMmove(self, target, source, count, commands, states):
+        self.prep_numbered_movie()
+        cmd.mmove(target, source, count)
+        self.assertEqual(cmd.count_frames(), 10)
+        self.assertEqual(self.get_frame_commands(), commands)
+        self.assertEqual(self.get_frame_states(), states)
 
     def testMplay(self):
         self.prep_movie()
