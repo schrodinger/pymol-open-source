@@ -7,13 +7,21 @@ from enum import IntEnum
 from pymol import cmd
 from pymol.Qt import QtWidgets, QtGui, QtCore
 
-try:
-    from pymol.tools.util import remap
-    from pymol.tools.util import clamp
 
-except (ImportError, NameError):
-    print("Warning: Could not import 'remap' from 'util'. Continuing without it.")
-    remap = None
+def clamp(value: float, low: float, high: float) -> float:
+    """
+    Limits a value to the range [low, high].
+    """
+    return max(low, min(value, high))
+
+
+def remap(in_min: float, in_max: float, out_min: float, out_max: float,
+          value: float) -> float:
+    """
+    Linearly maps a value from the input range to the output range.
+    """
+    fraction = (value - in_min) / (in_max - in_min)
+    return out_min + fraction * (out_max - out_min)
 
 
 class PAEViewer(QtWidgets.QWidget):
@@ -238,7 +246,6 @@ class PAEViewer(QtWidgets.QWidget):
         Calculates the color for a given PAE value.
 
         The color is interpolated from dark green (low error) to white (high error).
-        Requires the 'remap' utility function.
 
         :param pae_value: The Predicted Aligned Error value.
         :param pae_max: The maximum possible PAE value for the protein.
