@@ -869,9 +869,6 @@ PyMOL> color ye<TAB>    (will autocomplete "yellow")
     def file_save_mov(self):
         self.file_save_mpeg('mov')
 
-    def file_save_stl(self):
-        self._file_save('STL File (*.stl)', 'stl')
-
     def file_save_glb(self):
         self._file_save('GLB File (*.glb)', 'glb')
 
