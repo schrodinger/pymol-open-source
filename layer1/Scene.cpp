@@ -1780,6 +1780,11 @@ pymol::Result<> SceneMakeSizedImage(PyMOLGlobals* G, Extent2D extent,
     return {};
   }
 
+  // Like a redraw, update the scene first. A script can make an image before
+  // anything redraws, and the scene would still be the one from before it.
+  ExecutiveUpdateSceneMembers(G);
+  SceneUpdate(G, false);
+
   auto maxDim = SceneGLGetMaxDimensions(G);
   auto clampedExtents = ExtentClampByAspectRatio(extent, maxDim);
   auto upscaledExtentInfo =
