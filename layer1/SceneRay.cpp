@@ -2,6 +2,7 @@
 #include"Scene.h"
 #include"SceneRay.h"
 #include"SceneDef.h"
+#include"Executive.h"
 #include"Util.h"
 #include"ShaderMgr.h"
 #include"Matrix.h"
@@ -113,6 +114,10 @@ bool SceneRay(PyMOLGlobals * G,
   int ortho = SettingGetGlobal_i(G, cSetting_ray_orthoscopic);
   int last_grid_active = I->grid.active;
   int grid_size = 0;
+
+  // Like a redraw (ExecutiveDrawNow): without it, an object in a group that
+  // was just disabled is still traced if nothing has redrawn since
+  ExecutiveUpdateSceneMembers(G);
 
   if(SettingGetGlobal_i(G, cSetting_defer_builds_mode) == 5)
     SceneUpdate(G, true);

@@ -461,6 +461,46 @@ def test_glb_export_empty(suffix):
             os.unlink(out_file)
 
 
+def _hide_in_group(name):
+    """Put `name` in a new group and disable the group, without a redraw"""
+    cmd.group("grp", name)
+    cmd.disable("grp")
+
+
+@test_utils.requires_version("3.2")
+def test_png_ray_skips_object_in_disabled_group():
+    '''
+    png with ray=1 traced the scene members left over from the last redraw.
+    Headless, or in a script that runs before the GUI redraws, an object in a
+    group that was just disabled was still drawn.
+    '''
+    from io import BytesIO
+    from PIL import Image
+
+    def molecule_pixels():
+        png = cmd.png(None, width=200, height=150, ray=1)
+        with Image.open(BytesIO(png)) as img:
+            rgb = numpy.asarray(img.convert("RGB"))
+        # pixels that are not the black background
+        return int((rgb.max(axis=-1) > 10).sum())
+
+    cmd.fragment("ala")
+    cmd.show_as("spheres")
+    assert molecule_pixels() > 1000
+    _hide_in_group("ala")
+    assert molecule_pixels() == 0
+
+
+@test_utils.requires_version("3.2")
+def test_povray_export_skips_object_in_disabled_group():
+    '''Geometry exports trace the scene like png ray=1 and had the same gap'''
+    cmd.fragment("ala")
+    cmd.show_as("spheres")
+    assert cmd.get_povray()[1].count("sphere") == 10
+    _hide_in_group("ala")
+    assert "sphere" not in cmd.get_povray()[1]
+
+
 @pytest.mark.parametrize("ext", [
     "pse", "pse.gz", "pdb",
     pytest.param("glb", marks=requires_gltf),
