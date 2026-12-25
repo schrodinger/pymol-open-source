@@ -4,8 +4,10 @@ import json
 import os
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
+import textwrap
 
 import numpy
 import pytest
@@ -609,3 +611,59 @@ def test_mmtf_export_is_deprecated(format, deprecated, capfd):
     capfd.readouterr()
     assert cmd.get_bytes(format)
     assert ('MMTF export is deprecated' in capfd.readouterr().out) == deprecated
+
+
+def _count_molecule_pixels(filename):
+    """Number of pixels that are not the black background"""
+    from PIL import Image
+    with Image.open(filename) as img:
+        rgb = numpy.asarray(img.convert("RGB"))
+    return int((rgb.max(axis=-1) > 10).sum())
+
+
+@pytest.mark.skipif(sys.platform != "darwin",
+                    reason="launches the Qt GUI for OpenGL")
+def test_png_size_before_redraw_updates_scene(tmp_path):
+    '''
+    A script on the command line runs before the GUI redraws, so nothing
+    has updated the scene yet. png with a size and ray=0 rendered the scene
+    without building it first: it wrote only the background for a new
+    molecule, and still showed a molecule in a group that was just hidden.
+    '''
+    ready, done = "PNG-UPDATE-READY", "PNG-UPDATE-DONE"
+    gl_png = tmp_path / "gl.png"
+    ray_png = tmp_path / "ray.png"
+    hidden_png = tmp_path / "hidden.png"
+    script = tmp_path / "png_update.py"
+    script.write_text(textwrap.dedent(f"""
+        from pymol import cmd
+        print({ready!r}, flush=True)
+        try:
+            cmd.fragment("ala")
+            cmd.show_as("spheres")
+            cmd.png({str(gl_png)!r}, width=200, height=150, ray=0)
+            cmd.png({str(ray_png)!r}, width=200, height=150, ray=1)
+            cmd.group("grp", "ala")
+            cmd.disable("grp")
+            cmd.png({str(hidden_png)!r}, width=200, height=150, ray=0)
+            print({done!r}, flush=True)
+        finally:
+            cmd.quit()
+    """))
+    # An inherited offscreen platform has no OpenGL context and crashes the GUI
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    proc = subprocess.run(
+        [sys.executable, "-m", "pymol", "-kq", "-W", "200", "-H", "150",
+         str(script)], env=env, capture_output=True, text=True, timeout=300)
+    if ready not in proc.stdout:
+        pytest.skip(f"GUI did not start (exit {proc.returncode})")
+    assert done in proc.stdout, (
+        f"exit code {proc.returncode}\n{proc.stdout[-2000:]}"
+        f"\n{proc.stderr[-2000:]}")
+
+    # The ray traced image shows the same view without depending on GL
+    ray_count = _count_molecule_pixels(ray_png)
+    assert ray_count > 1000
+    gl_count = _count_molecule_pixels(gl_png)
+    assert gl_count == pytest.approx(ray_count, rel=0.2)
+    assert _count_molecule_pixels(hidden_png) == 0
