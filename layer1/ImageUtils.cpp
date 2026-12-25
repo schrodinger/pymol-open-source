@@ -1,5 +1,7 @@
 #include "ImageUtils.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <numeric>
 
 #include "Feedback.h"
@@ -71,4 +73,26 @@ pymol::Result<pymol::Image> PyMOLImageComposite(PyMOLGlobals* G,
     compositePx[i] = Rgba32fToUint32(compR, compG, compB, compA);
   }
   return composite;
+}
+
+void PyMOLImagePaste(
+    const pymol::Image& src, pymol::Image& dst, const Offset2D& offset)
+{
+  // part of src that lands inside dst
+  const int xBegin = std::max(0, -offset.x);
+  const int yBegin = std::max(0, -offset.y);
+  const int xEnd = std::min(src.getWidth(), dst.getWidth() - offset.x);
+  const int yEnd = std::min(src.getHeight(), dst.getHeight() - offset.y);
+
+  if (xBegin >= xEnd) {
+    return;
+  }
+
+  for (int y = yBegin; y < yEnd; ++y) {
+    auto srcRow = src.pixels() + static_cast<std::size_t>(y) * src.getWidth();
+    auto dstPx = dst.pixels() +
+                 static_cast<std::size_t>(y + offset.y) * dst.getWidth() +
+                 (xBegin + offset.x);
+    std::copy(srcRow + xBegin, srcRow + xEnd, dstPx);
+  }
 }

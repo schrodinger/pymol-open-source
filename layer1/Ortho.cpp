@@ -3125,13 +3125,14 @@ static void OrthoDrawSizedTile(PyMOLGlobals* G, const Offset2D& offset,
   glViewport(drawInfo.viewport->offset.x, drawInfo.viewport->offset.y,
     drawInfo.viewport->extent.width, drawInfo.viewport->extent.height);
   OrthoDoDraw(G, drawInfo);
-  auto tileImg = GLImageToPyMOLImage(G, offscreenFBO, SceneGetRect(G));
 
-  if (!tileImg.empty()) { /* the image into place */
-    Rect2D srcRect {{}, extent};
-    Rect2D dstRect{offset, OrthoGetExtent(G)};
-    PyMOLImageCopy(tileImg, dstImage, srcRect, dstRect);
-  } // if tileImg not empty
+  // Only the scene's part of the tile goes on top of the scene image. With the
+  // internal GUI or feedback shown, it is smaller than the tile, so put it back
+  // where it was drawn instead of copying it as a full tile.
+  auto sceneRect = SceneGetRect(G);
+  auto tileImg = GLImageToPyMOLImage(G, offscreenFBO, sceneRect);
+  PyMOLImagePaste(tileImg, dstImage,
+      Offset2D{sceneRect.offset.x - offset.x, sceneRect.offset.y - offset.y});
 }
 
 static void OrthoDrawSizedTiles(PyMOLGlobals* G,
