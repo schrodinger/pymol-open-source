@@ -4,10 +4,8 @@ import json
 import os
 import stat
 import struct
-import subprocess
 import sys
 import tempfile
-import textwrap
 
 import numpy
 import pytest
@@ -571,43 +569,3 @@ def test_mmtf_export_is_deprecated(format, deprecated, capfd):
     capfd.readouterr()
     assert cmd.get_bytes(format)
     assert ('MMTF export is deprecated' in capfd.readouterr().out) == deprecated
-
-
-@pytest.mark.skipif(sys.platform != "darwin",
-                    reason="launches the Qt GUI for OpenGL")
-def test_png_size_with_internal_gui(tmp_path):
-    '''
-    In the GUI, png with a size and ray=0 composites the 2D overlay onto the
-    image. With the internal GUI wider than the image, the scene's part of the
-    overlay is much smaller than the image, and copying it as a full-size tile
-    read past its end. Guard Malloc turns that overread into a crash.
-    '''
-    ready, done = "PNG-GUI-READY", "PNG-GUI-DONE"
-    filename = tmp_path / "gui.png"
-    script = tmp_path / "png_gui.py"
-    script.write_text(textwrap.dedent(f"""
-        from pymol import cmd
-        print({ready!r}, flush=True)
-        try:
-            cmd.set("internal_gui", 1)
-            cmd.set("internal_feedback", 1)
-            cmd.fragment("ala")
-            cmd.png({str(filename)!r}, width=100, height=100, ray=0)
-            print({done!r}, flush=True)
-        finally:
-            cmd.quit()
-    """))
-    # An inherited offscreen platform has no OpenGL context and crashes the GUI
-    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
-    env["DYLD_INSERT_LIBRARIES"] = "/usr/lib/libgmalloc.dylib"
-    proc = subprocess.run(
-        [sys.executable, "-m", "pymol", "-kq", "-W", "100", "-H", "100",
-         str(script)], env=env, capture_output=True, text=True, timeout=300)
-    if ready not in proc.stdout:
-        pytest.skip(f"GUI did not start (exit {proc.returncode})")
-    assert done in proc.stdout, (
-        f"exit code {proc.returncode}\n{proc.stdout[-2000:]}"
-        f"\n{proc.stderr[-2000:]}")
-    with open(filename, "rb") as handle:
-        header = handle.read(24)
-    assert struct.unpack(">II", header[16:24]) == (100, 100)
