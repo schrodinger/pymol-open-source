@@ -616,3 +616,32 @@ def test_fetch_dialog_lookups():
     assert file_dialogs._get_assemblies(pdbid) == ['1']
     assert file_dialogs._get_chains(pdbid) == file_dialogs._get_chains('1oby')
     assert 'A' in file_dialogs._get_chains(pdbid)
+
+
+def test_load_mae_plugin_eof(tmp_path):
+    """
+    The Maestro molfile plugin must only stop at the real end of file.
+
+    The parser stored characters as plain "char". Where that is unsigned
+    (Linux arm64), EOF was never detected and loading did not terminate. Where
+    it is signed, a 0xFF byte was mistaken for EOF and the file was rejected.
+    """
+    contents = Path(test_utils.datafile('1molecule.mae')).read_bytes()
+    contents = contents.replace(b'\r\n', b'\n')  # Windows checkout
+    comment = b'# First column is atom index #'
+    title = b'\n  120_ligand \n'
+    assert contents.count(comment) == 1
+    assert contents.count(title) == 1
+
+    for name, data in [
+        ('plain', contents),
+        ('byte_ff', contents.replace(comment, b'# \xff #')),
+        # UTF-8 "a" with grave accent, then "b". On macOS, isspace(0xA0) is
+        # true in UTF-8 locales, which must not split the value in two.
+        ('byte_a0', contents.replace(title, b'\n  \xc3\xa0b \n')),
+    ]:
+        path = tmp_path / f'{name}.mae'
+        path.write_bytes(data)
+        # "cms" selects the molfile plugin, "mae" is incentive-only
+        cmd.load(str(path), name, format='cms')
+        assert cmd.count_atoms(name) == 31

@@ -105,8 +105,13 @@ namespace {
         CONTINUEOTHER  // 9
       } action_t;
 
-      //! \brief The current character
-      char m_c;
+      //! \brief The current character, or EOF
+      /*!
+      * Must be int and not char. Where char is unsigned, EOF would become 255
+      * and never compare equal to EOF. Where it is signed, a 0xFF byte would
+      * be mistaken for EOF.
+      */
+      int m_c;
 
       //! \brief the stream for the file we're parsing
       std::ifstream &m_input;
@@ -129,17 +134,17 @@ namespace {
       //! \brief Get current character
       /*!
       * Returns the current character in the file
-      * @return current char
+      * @return current char, or EOF
       */
-      inline char peek() { return m_c; }
+      inline int peek() { return m_c; }
 
       //! \brief Read a new character
       /*!
       * Read into the current character and update line
       * and point information.
-      * @return (new) current char
+      * @return (new) current char, or EOF
       */
-      inline char read() {
+      inline int read() {
         m_c = m_input.get();
         if (m_c == '\n') m_line++;
         return m_c;
@@ -151,8 +156,18 @@ namespace {
       * this test to short-circuit the tokenizer when at
       * [, ], {, or }.
       */
-      static bool issingle(char c) {
+      static bool issingle(int c) {
         return (c == '[' || c == ']' || c == '{' || c == '}');
+      }
+
+      //! \brief True if character is ASCII whitespace
+      /*!
+      * Unlike ::isspace, this does not depend on the locale. On macOS,
+      * ::isspace(0xA0) is true in UTF-8 locales, which would split multi-byte
+      * characters.
+      */
+      static bool iswhite(int c) {
+        return c == ' ' || (c >= '\t' && c <= '\r');
       }
 
       Tokenizer(const Tokenizer&); // No copy c'tor
@@ -245,7 +260,7 @@ const char * Tokenizer::token(bool ignore_single) {
   m_isfresh = true;
   
   unsigned state = SKIPWHITE;
-  char c = peek();
+  int c = peek();
   bool good = false;
   ssize_t diff;
   while(state != DONE && c != std::char_traits<char>::eof()) {
@@ -262,7 +277,7 @@ const char * Tokenizer::token(bool ignore_single) {
       // Skip whitespace and see if its a token or a
       // comment
       // -----------------------------------------------
-      if (::isspace(c)) {
+      if (iswhite(c)) {
         c = read();
       } else if (c == '#') {
         state = INCOMMENT;
@@ -335,7 +350,7 @@ const char * Tokenizer::token(bool ignore_single) {
       break;
     case CONTINUEOTHER:
       if (ignore_single) {
-        if (isspace(c) || c == '\n') {
+        if (iswhite(c)) {
           *ptr++ = '\0';
           state = DONE;
         } else {
@@ -343,7 +358,7 @@ const char * Tokenizer::token(bool ignore_single) {
           c = read();
         }
       } else {
-        if (issingle(c) || isspace(c) || c == '#' || c == '"') {
+        if (issingle(c) || iswhite(c) || c == '#' || c == '"') {
           *ptr++ = '\0';
           state = DONE;
         } else {
@@ -392,7 +407,7 @@ Tokenizer::predict(const char * match) {
   if (strcmp(match, "") && strcmp(tok, match)) {
     std::stringstream str;
     str << "Line " <<line()<< " predicted '" <<std::string(match)<< "' have '"
-        << (isprint(tok[0])?tok:"<unprintable>")
+        << (isprint(static_cast<unsigned char>(tok[0]))?tok:"<unprintable>")
         << "'" << std::endl;
     throw std::runtime_error(str.str());
   }
@@ -406,7 +421,7 @@ Tokenizer::predict_value() {
     if ( (tok[0] == '\0') || (strcmp(tok,":::") == 0) || (strcmp(tok,"}") == 0)) {
         std::stringstream str;
         str << "Line " << line() << " predicted a value token, but I have a '"
-            << (isprint(tok[0])?tok:"<unprintable>")
+            << (isprint(static_cast<unsigned char>(tok[0]))?tok:"<unprintable>")
             << "'" << std::endl;
         throw std::runtime_error(str.str());
     }
