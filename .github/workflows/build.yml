@@ -5,7 +5,7 @@ on: [push, pull_request]
 jobs:
   build-Linux:
 
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 
     strategy:
       matrix:
@@ -23,11 +23,10 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get --no-install-recommends install \
-            catch2 \
             libfreetype6-dev \
             libglew-dev \
             libglm-dev \
-            libmsgpack-dev \
+            libmsgpack-cxx-dev \
             libnetcdf-dev \
             nlohmann-json3-dev \
             libpng-dev \
@@ -37,6 +36,9 @@ jobs:
       run: |
         git clone --depth 1 https://github.com/rcsb/mmtf-cpp.git
         cp -R mmtf-cpp/include/* include/
+        # Ubuntu >= 24.04 only packages Catch2 v3, the C++ tests need v2
+        curl -fL --create-dirs -o include/catch2/catch.hpp \
+            https://github.com/catchorg/Catch2/releases/download/v2.13.10/catch.hpp
 
     - name: Build
       run: |
