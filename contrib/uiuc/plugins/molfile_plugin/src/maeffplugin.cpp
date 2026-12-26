@@ -261,7 +261,6 @@ const char * Tokenizer::token(bool ignore_single) {
   
   unsigned state = SKIPWHITE;
   int c = peek();
-  bool good = false;
   ssize_t diff;
   while(state != DONE && c != std::char_traits<char>::eof()) {
     // make sure we have space in m_token for 2 more characters
@@ -311,7 +310,6 @@ const char * Tokenizer::token(bool ignore_single) {
       }
       break;
     case SINGLECHAR:
-      good = true;
       m_tokenline = m_line;
       *ptr++ = c;
       *ptr++ = '\0';
@@ -319,7 +317,6 @@ const char * Tokenizer::token(bool ignore_single) {
       state = DONE;
       break;
     case STARTSTRING:
-      good = true;
       m_tokenline = m_line;
       *ptr++ = c;
       read(); // Skip opening quote
@@ -344,7 +341,6 @@ const char * Tokenizer::token(bool ignore_single) {
       c = read();
       break;
     case STARTOTHER:
-      good = true;
       m_tokenline = m_line;
       state = CONTINUEOTHER;
       break;
@@ -371,9 +367,12 @@ const char * Tokenizer::token(bool ignore_single) {
   }
   
   // -----------------------------------------------
-  // Maybe we just read trailing whitespace...
+  // End of file, either in trailing whitespace (empty
+  // token) or in the middle of a token. The DONE
+  // transitions have already terminated the token, and
+  // ptr may then be one past the end of the buffer.
   // -----------------------------------------------
-  if (!good) *m_token = '\0';
+  if (state != DONE) *ptr = '\0';
   
   return m_token;
 }

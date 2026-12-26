@@ -645,3 +645,19 @@ def test_load_mae_plugin_eof(tmp_path):
         # "cms" selects the molfile plugin, "mae" is incentive-only
         cmd.load(str(path), name, format='cms')
         assert cmd.count_atoms(name) == 31
+
+
+def test_load_mae_plugin_truncated_token(tmp_path, capfd):
+    """
+    A token which is cut off by the end of the file must be null-terminated.
+
+    Otherwise it continues with leftovers from the previous token ("9.0.0"),
+    or beyond the end of the token buffer.
+    """
+    path = tmp_path / 'truncated.mae'
+    path.write_bytes(b'{\n s_m_m2io_version\n :::\n 1.0.0\n 9')
+    try:
+        cmd.load(str(path), 'm', format='cms')
+    except pymol.CmdException:
+        pass
+    assert 'predicted a block name have 9\n' in capfd.readouterr().err
