@@ -180,3 +180,43 @@ class TestCommanding(testing.PyMOLTestCase):
             self.assertTrue(stored.tmp)
             if mod:
                 self.assertEqual(rw, hasattr(sys.modules[mod], varname))
+
+    @testing.foreach(
+        'local',
+        'global',
+        'module',
+        'main',
+        'private',
+    )
+    def testRunDunderFile(self, namespace):
+        orig_pymol_file = pymol.__file__
+        orig_main_file = getattr(__main__, '__file__', None)
+        stored.top_file = None
+        stored.fn_file = None
+        with testing.mktemp('.py') as filename:
+            with open(filename, 'w') as handle:
+                print('from pymol import stored', file=handle)
+                print('def _get_file(): return __file__', file=handle)
+                print('stored.top_file = __file__', file=handle)
+                print('stored.fn_file = _get_file()', file=handle)
+            cmd.do('run %s, %s' % (filename, namespace), 0, 0)
+            self.assertEqual(stored.top_file, filename)
+            self.assertEqual(stored.fn_file, filename)
+            self.assertEqual(pymol.__file__, orig_pymol_file)
+            self.assertEqual(getattr(__main__, '__file__', None), orig_main_file)
+
+    def testLoadPyDunderFileAndNesting(self):
+        orig_pymol_file = pymol.__file__
+        stored.files = []
+        with testing.mktemp('.py') as outer, testing.mktemp('.py') as inner:
+            with open(inner, 'w') as handle:
+                print('from pymol import stored', file=handle)
+                print('stored.files.append(__file__)', file=handle)
+            with open(outer, 'w') as handle:
+                print('from pymol import cmd, stored', file=handle)
+                print('stored.files.append(__file__)', file=handle)
+                print('cmd.do("run " + %r, 0, 0)' % (inner,), file=handle)
+                print('stored.files.append(__file__)', file=handle)
+            cmd.load(outer)
+            self.assertEqual(stored.files, [outer, inner, outer])
+            self.assertEqual(pymol.__file__, orig_pymol_file)
