@@ -1791,6 +1791,10 @@ pymol::Result<> SceneMakeSizedImage(PyMOLGlobals* G, Extent2D extent,
       ExtentGetUpscaleInfo(G, clampedExtents, maxDim, antialias);
   extent = upscaledExtentInfo.extent;
 
+  // Compensate label pixel size for the AA upscale-then-downsample roundtrip.
+  const int savedFontPixelScale = I->FontPixelScale;
+  I->FontPixelScale = std::max(upscaledExtentInfo.factor, 1);
+
   if (!saveExtent) {
     saveExtent = SceneGetExtent(G);
   }
@@ -1857,6 +1861,8 @@ pymol::Result<> SceneMakeSizedImage(PyMOLGlobals* G, Extent2D extent,
       }
     }
   }
+
+  I->FontPixelScale = savedFontPixelScale;
 
   if (!OrthoDeferredWaiting(G)) {
     if (SettingGet<int>(G, cSetting_draw_mode) == -2) {
