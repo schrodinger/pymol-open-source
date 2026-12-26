@@ -3392,15 +3392,32 @@ ObjectMapState ObjectMapStateFromField(PyMOLGlobals* G,
 
 /**
  * @brief Calculate the phase shift for a given HKL and symmetry operation
- * @param hkl_in The input HKL indices
- * @param sym_op_T_3x1 The symmetry operation translation vector
- * @return The calculated phase shift (2 * PI * (h.trans))
+ *
+ * With x' = R * x + t, the structure factors of equivalent reflections are
+ * related by F(h * R) = F(h) * exp(-2 * PI * i * (h.t))
+ *
+ * @param hkl The input HKL indices
+ * @param trans The symmetry operation translation vector
+ * @return The calculated phase shift (-2 * PI * (h.trans))
  */
 double CalculatePhaseShift(
     const glm::ivec3& hkl, const glm::vec3& trans)
 {
   double dot_product = glm::dot(glm::dvec3(hkl), glm::dvec3(trans));
-  return 2.0 * glm::pi<double>() * dot_product;
+  return -2.0 * glm::pi<double>() * dot_product;
+}
+
+/**
+ * @brief Get the symmetry equivalent HKL (h * R) for a symmetry operation
+ * @param hkl The input HKL indices
+ * @param rot The symmetry operation rotation matrix (acts on coordinates)
+ * @return The equivalent HKL indices
+ */
+static glm::ivec3 CalculateEquivalentHKL(
+    const glm::ivec3& hkl, const glm::mat3& rot)
+{
+  // Indices transform as a row vector
+  return glm::ivec3(glm::round(glm::vec3(hkl) * rot));
 }
 
 /**
@@ -3525,7 +3542,7 @@ void ApplySymMatricesToReflections(
     std::vector<std::uint8_t>& is_grid_point_set)
 {
   for (auto& sym_mat : sym_matrices) {
-    glm::ivec3 hkl_symm = glm::round(sym_mat.rot * hkl_orig);
+    auto hkl_symm = CalculateEquivalentHKL(hkl_orig, sym_mat.rot);
     auto phase_shift_rad = CalculatePhaseShift(hkl_orig, sym_mat.trans);
 
     auto F_symm_complex = std::polar(
@@ -3657,16 +3674,25 @@ static void PerformFastFourierTransformInPlace(
 
 /**
  * @brief Find optimal grid size from a vector of reflections
+ *
+ * The grid is large enough to hold all reflections, their symmetry equivalents
+ * and their Friedel mates.
  */
 static glm::ivec3 FindOptimalGridSize(
     const std::vector<ReflectionInfo>& reflections,
+    const std::vector<SymMatsGLM>& sym_matrices,
     const ReciprocalSpaceParams& reciprocal_space_params)
 {
   float inv_dist_sq{};
+  glm::ivec3 max_hkl{};
   for (const auto& refl : reflections) {
     auto cand_inv_dist_sq = CalculateReciprocalSpaceDistanceSquared(
         reciprocal_space_params, refl.hkl);
     inv_dist_sq = std::max(inv_dist_sq, cand_inv_dist_sq);
+    for (const auto& sym_mat : sym_matrices) {
+      auto hkl_symm = CalculateEquivalentHKL(refl.hkl, sym_mat.rot);
+      max_hkl = glm::max(max_hkl, glm::abs(hkl_symm));
+    }
   }
   double inv_dist = std::sqrt(inv_dist_sq);
   double nyquist_sampling_rate = 2.0;
@@ -3678,7 +3704,10 @@ static glm::ivec3 FindOptimalGridSize(
 
   glm::ivec3 grid_size{};
   for (int i = 0; i < 3; ++i) {
-    auto round_up = static_cast<int>(std::ceil(cell_size[i]));
+    // In non-orthogonal cells, the largest index can exceed the resolution limit
+    // divided by the reciprocal cell length.
+    auto round_up = std::max(
+        static_cast<int>(std::ceil(cell_size[i])), 2 * max_hkl[i] + 1);
     grid_size[i] = pocketfft::detail::util::good_size_real(round_up);
   }
   return grid_size;
@@ -3689,15 +3718,16 @@ CFieldTyped<float> FourierTransformReflectionsToMap(PyMOLGlobals* G,
     const std::vector<ReflectionInfo>& reflections,
     const ReciprocalSpaceParams& reciprocal_space_params)
 {
-  auto shape = FindOptimalGridSize(reflections, reciprocal_space_params);
+  auto sym_matrices = CalculateSymMatricesGLM(symmetry);
+
+  auto shape = FindOptimalGridSize(
+      reflections, sym_matrices, reciprocal_space_params);
   CFieldTyped<std::complex<float>> recip_grid(glm::value_ptr(shape), 3);
 
   auto recip_1D_total_elements = shape[0] * shape[1] * shape[2];
   std::vector<std::uint8_t> is_grid_point_set(recip_1D_total_elements, 0);
 
   auto* flat_recip_data = recip_grid.ptr(0, 0, 0);
-
-  auto sym_matrices = CalculateSymMatricesGLM(symmetry);
 
   for (const auto& refl : reflections) {
     auto f_amp_weighted = refl.fwt * refl.fom;

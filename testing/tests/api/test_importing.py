@@ -281,6 +281,92 @@ def test_load_mtz_auto_detect():
     assert mmms_fc == pytest.approx([-1.7666, 5.0000, 0.0, 1.0], abs=1e-3)
 
 
+@pytest.mark.parametrize('spacegroup, cell', [
+    ('P 21 21 21', (11, 13, 15, 90, 90, 90)),
+    ('P 1 21 1', (12, 13, 15, 90, 130, 90)),
+    ('P 41 21 2', (14, 14, 17, 90, 90, 90)),
+    ('I 41', (15, 15, 17, 90, 90, 90)),
+    ('P 31', (14, 14, 16, 90, 90, 120)),
+    ('H 3', (17, 17, 15, 90, 90, 120)),
+    ('P 65 2 2', (17, 17, 19, 90, 90, 120)),
+    ('P 21 3', (15, 15, 15, 90, 90, 90)),
+])
+def test_load_cif_map_spacegroup(spacegroup, cell, tmp_path):
+    """
+    Reflection files only list symmetry unique reflections. The map must be
+    the same as the direct summation over all reflections.
+    """
+    import numpy as np
+    from pymol.xray import sg_sym_to_mat_list
+
+    d_min = 2.45
+    a, b, c = cell[:3]
+    cos_a, cos_b, cos_g = np.cos(np.radians(cell[3:]))
+    metric = np.array([
+        [a * a, a * b * cos_g, a * c * cos_b],
+        [a * b * cos_g, b * b, b * c * cos_a],
+        [a * c * cos_b, b * c * cos_a, c * c],
+    ])
+    volume = np.sqrt(np.linalg.det(metric))
+
+    # one atom on a general position, and its symmetry mates
+    matrices = np.array(sg_sym_to_mat_list(spacegroup))
+    rot, trans = matrices[:, :3, :3], matrices[:, :3, 3]
+    atoms = rot @ [0.13, 0.21, 0.08] + trans
+
+    # all reflections up to the resolution limit
+    n = [int(length / d_min) for length in cell[:3]]
+    hkl = np.stack(np.meshgrid(
+        *[np.arange(-i, i + 1) for i in n], indexing='ij'), -1).reshape(-1, 3)
+    inv_d_sq = np.einsum('ij,jk,ik->i', hkl, np.linalg.inv(metric), hkl)
+    hkl = hkl[inv_d_sq <= d_min ** -2]
+    sf = np.exp(2j * np.pi * (hkl @ atoms.T)).sum(axis=1)
+
+    # write the symmetry unique ones
+    seen = set()
+    lines = []
+    for index, value in zip(hkl, sf):
+        if tuple(index) in seen:
+            continue
+        for mate in np.rint(index @ rot).astype(int):
+            seen.add(tuple(mate))
+            seen.add(tuple(-mate))
+        lines.append('%d %d %d %.4f %.4f 1.0' % (
+            *index, abs(value), np.degrees(np.angle(value))))
+    assert len(lines) < len(hkl)
+
+    filename = tmp_path / 'unique.cif'
+    filename.write_text(f"""data_unique
+_cell.length_a {a}
+_cell.length_b {b}
+_cell.length_c {c}
+_cell.angle_alpha {cell[3]}
+_cell.angle_beta {cell[4]}
+_cell.angle_gamma {cell[5]}
+_symmetry.space_group_name_H-M '{spacegroup}'
+loop_
+_refln.index_h
+_refln.index_k
+_refln.index_l
+_refln.pdbx_FWT
+_refln.pdbx_PHWT
+_refln.fom
+""" + '\n'.join(lines) + '\n')
+
+    cmd.set('normalize_ccp4_maps', 0)
+    cmd.load(str(filename), 'unique')
+    field = cmd.get_volume_field('unique')
+
+    grid = np.stack(np.meshgrid(
+        *[np.arange(i) / i for i in field.shape], indexing='ij'), -1)
+    expected = np.zeros(field.shape)
+    for index, value in zip(hkl, sf):
+        expected += (value * np.exp(-2j * np.pi * (grid @ index))).real
+    expected /= volume
+
+    assert np.allclose(field, expected, atol=1e-3 * expected.max())
+
+
 @testing.requires('network')
 def testFetchAF_colors():
     cmd.reinitialize()
