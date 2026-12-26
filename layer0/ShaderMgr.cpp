@@ -987,6 +987,9 @@ CShaderPrg *CShaderMgr::Enable_ConnectorShader(RenderPass pass){
     shaderPrg->Set1f("screenOriginVertexScale", v_scale/2.f);
   }
 
+  // Compensate pixel sizes when the framebuffer is upscaled for antialiasing.
+  shaderPrg->Set1f("fontPixelScale", G->Scene->FontPixelScale);
+
   return shaderPrg;
 }
 
@@ -1260,6 +1263,9 @@ CShaderPrg *CShaderMgr::Setup_LabelShader(CShaderPrg *shaderPrg) {
     float v_scale = SceneGetScreenVertexScale(G, nullptr);
     shaderPrg->Set1f("screenOriginVertexScale", v_scale/2.f);
   }
+
+  // Compensate pixel sizes when the framebuffer is upscaled for antialiasing.
+  shaderPrg->Set1f("fontPixelScale", G->Scene->FontPixelScale);
   {
     float front, back;
     front = SceneGetCurrentFrontSafe(G);
