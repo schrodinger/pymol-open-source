@@ -21,6 +21,7 @@ tmp1 = _prefix + "1"
 tmp2 = _prefix + "2"
 tmp3 = _prefix + "3"
 tmp4 = _prefix + "4"
+tmp_oxt = _prefix + "_oxt"
 
 def _chain_sel(chain: str) -> str:
     """
@@ -95,6 +96,39 @@ def combine_fragment(selection,fragment,hydrogen,anchor,_self=cmd):
         finally:
             _self.delete(tmp_editor)
 
+def _fuse_replacing_oxt(source: str, target: str, *, _self=cmd) -> None:
+    """
+    Fuse `source` to the C-terminal carbon `target`. If a terminal oxygen (OXT)
+    occupies the open valence of `target`, then replace it. If fusing fails,
+    then OXT is kept.
+    :param source: single atom selection in the fragment to attach
+    :param target: named selection of a single carbon atom
+    """
+    # Without a carbonyl oxygen, there is an open valence next to OXT.
+    # OXT is not terminal if it's bonded to another carbon (ester).
+    has_oxt = (_self.count_atoms(f"name O & nbr. {target}") and
+               _self.select(tmp_oxt, f"name OXT & (nbr. {target}) & "
+                                     f"!(nbr. (elem C & !{target}))") == 1)
+
+    if not has_oxt:
+        _self.fuse(source, target, 2)
+        return
+
+    # state=0: the atoms may not have coordinates in the first state, and OXT
+    # may not have any coordinates, in which case there is no bond to report
+    bonds = _self.get_bonds(f"{target} | {tmp_oxt}", 0)
+    order = bonds[0][2] if bonds else 1
+    _self.unbond(target, tmp_oxt)
+
+    try:
+        _self.set_geometry(target, 3, 3) # make carbon planar
+        _self.fuse(source, target, 2)
+    except pymol.CmdException:
+        _self.bond(target, tmp_oxt, order)
+        raise
+
+    _self.remove(f"{tmp_oxt} | (hydro & nbr. {tmp_oxt})")
+
 def attach_amino_acid(selection,amino_acid,center=0,animate=-1,object="",hydro=-1,ss=-1,_self=cmd):
     '''
 ARGUMENTS
@@ -112,6 +146,11 @@ ARGUMENTS
     hydro = int (-1/0/1): keep hydrogens
 
     ss = int: Secondary structure 1=alpha helix, 2=antiparallel beta, 3=parallel beta, 4=flat
+
+NOTES
+
+    If the selected C atom has a carbonyl oxygen (O) and a terminal oxygen
+    (OXT), then the new residue replaces the terminal oxygen.
     '''
     r = DEFAULT_SUCCESS
     ss = int(ss)
@@ -227,7 +266,7 @@ ARGUMENTS
             _self.alter(tmp_editor,"resi=tmp[0]",space={ 'tmp' : tmp})
             _self.set_geometry(tmp_editor + " & name N", 3, 3) # make nitrogen planar
             try:
-                _self.fuse("(%s and name N)"%tmp_editor,tmp_connect,2)
+                _fuse_replacing_oxt("(%s and name N)"%tmp_editor,tmp_connect,_self=_self)
             except pymol.CmdException as e:
                 _self.delete(tmp_wild)
                 raise e
