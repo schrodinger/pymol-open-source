@@ -152,6 +152,18 @@ NOTES
     If the selected C atom has a carbonyl oxygen (O) and a terminal oxygen
     (OXT), then the new residue replaces the terminal oxygen.
     '''
+    try:
+        return _attach_amino_acid(selection, amino_acid, center, animate,
+                                  object, hydro, ss, _self=_self)
+    finally:
+        _self.delete(tmp_wild)
+
+def _attach_amino_acid(selection, amino_acid, center, animate, object, hydro,
+                       ss, *, _self=cmd):
+    '''
+    Implementation of `attach_amino_acid`, which deletes the temporary
+    selections and objects.
+    '''
     r = DEFAULT_SUCCESS
     ss = int(ss)
     center = int(center)
@@ -176,15 +188,12 @@ NOTES
             _self.edit("((%s) and name N)"%object)
     elif _self.select(tmp_connect,"(%s) & elem N,C"%selection) != 1:
         print("Error: invalid connection point: must be one atom, name N or C.")
-        _self.delete(tmp_wild)
         raise QuietException
     elif amino_acid in ["nhh","nme"] and _self.select(tmp_connect,"(%s) & elem C"%selection) != 1:
         print("Error: invalid connection point: must be C for residue '%s'"%(amino_acid))
-        _self.delete(tmp_wild)
         raise QuietException
     elif amino_acid in ["ace"] and _self.select(tmp_connect,"(%s) & elem N"%selection) != 1:
         print("Error: invalid connection point: must be N for residue '%s'"%(amino_acid))
-        _self.delete(tmp_wild)
         raise QuietException
     else:
         if ss<0:
@@ -209,11 +218,7 @@ NOTES
             tmp[0] = str(tmp[0]-1) # counting down
             _self.alter(tmp_editor,"resi=tmp[0]",space={ 'tmp' : tmp})
             _self.set_geometry(tmp_connect, 3, 3) # make nitrogen planar
-            try:
-                _self.fuse("(%s and name C)"%(tmp_editor),tmp_connect,2)
-            except pymol.CmdException as e:
-                _self.delete(tmp_wild)
-                raise e
+            _self.fuse("(%s and name C)"%(tmp_editor),tmp_connect,2)
             _self.select(tmp_domain, "byresi (pk1 | pk2)")
 
             if not hydro:
@@ -265,11 +270,7 @@ NOTES
             tmp[0] = str(tmp[0]+1) # counting up
             _self.alter(tmp_editor,"resi=tmp[0]",space={ 'tmp' : tmp})
             _self.set_geometry(tmp_editor + " & name N", 3, 3) # make nitrogen planar
-            try:
-                _fuse_replacing_oxt("(%s and name N)"%tmp_editor,tmp_connect,_self=_self)
-            except pymol.CmdException as e:
-                _self.delete(tmp_wild)
-                raise e
+            _fuse_replacing_oxt("(%s and name N)"%tmp_editor,tmp_connect,_self=_self)
 
             _self.select(tmp_domain, "byresi (pk1 | pk2)")
 
@@ -320,13 +321,10 @@ NOTES
                 _self.unpick()
         elif _self.count_atoms("((%s) and elem H)"%selection):
             print("Error: please pick a nitrogen or carbonyl carbon to grow from.")
-            _self.delete(tmp_wild)
             raise QuietException
         else:
             print("Error: unable to attach fragment.")
-            _self.delete(tmp_wild)
             raise QuietException
-    _self.delete(tmp_wild)
 
     return r
 

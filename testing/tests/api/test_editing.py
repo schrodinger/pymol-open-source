@@ -661,3 +661,43 @@ def test_attach_amino_acid_mid_chain_fails():
 
     assert cmd.count_atoms() == n_atom
     assert cmd.count_atoms("name OXT") == 1
+
+
+def _tmp_editor_names():
+    return [n for n in cmd.get_names("all") if n.startswith("_tmp_editor")]
+
+
+def test_attach_amino_acid_invalid_fragment_cleans_up():
+    """No temporary selections are left behind if the fragment can't load."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+    n_atom = cmd.count_atoms()
+
+    with pytest.raises(CmdException):
+        editor.attach_amino_acid("last name C", "nosuchfragment")
+
+    assert _tmp_editor_names() == []
+    assert cmd.count_atoms() == n_atom
+
+
+@pytest.mark.parametrize("terminus, amino_acid", [
+    ("last name C", "nme"),
+    ("first name N", "ace"),
+])
+def test_attach_amino_acid_late_failure_cleans_up(
+        monkeypatch, terminus, amino_acid):
+    """The temporary fragment is removed if a step after fusing fails."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+
+    def failing_set_dihedral(*args, **kwargs):
+        raise CmdException("set_dihedral failed")
+
+    monkeypatch.setattr(cmd, "set_dihedral", failing_set_dihedral)
+    with pytest.raises(CmdException, match="set_dihedral failed"):
+        editor.attach_amino_acid(terminus, amino_acid)
+
+    assert _tmp_editor_names() == []
+    assert cmd.get_object_list() == ["m1"]
