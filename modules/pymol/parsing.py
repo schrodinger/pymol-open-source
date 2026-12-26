@@ -515,6 +515,9 @@ SEE ALSO
 
     def run_file(file,global_ns,local_ns):
         global_ns['__script__'] = file
+        sentinel = object()
+        orig_file = global_ns.get('__file__', sentinel)
+        global_ns['__file__'] = file
         try:
             execfile(file,global_ns,local_ns)
         except pymol.CmdException:
@@ -523,6 +526,11 @@ SEE ALSO
             # without any further output
             _print_exc()
             raise QuietException
+        finally:
+            if orig_file is sentinel:
+                global_ns.pop('__file__', None)
+            else:
+                global_ns['__file__'] = orig_file
 
     def run_file_as_module(file,spawn=0):
         name = re.sub('[^A-Za-z0-9]','_',file)
@@ -546,6 +554,8 @@ SEE ALSO
 
     def spawn_file(args,global_ns,local_ns):
         local_ns['__script__'] = args
+        if local_ns is not global_ns:
+            local_ns['__file__'] = args
         t = threading.Thread(target=execfile,args=(args,global_ns,local_ns))
         t.setDaemon(1)
         t.start()
