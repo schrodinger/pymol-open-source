@@ -48,10 +48,11 @@ static bool isAromaticAtom(ObjectMolecule * obj, int atm) {
 /**
  * atm: Atom index of an oxygen atom
  *
- * Return: True if atom is part of a carboxylate or phosphate group
+ * Return: True if atom is part of a carboxylate or phosphate group. Esters and
+ * protonated acids have only one terminal oxygen and don't count.
  */
 static bool isCarboxylateOrPhosphateOxygen(ObjectMolecule * obj, int atm) {
-  int o_count = 0, other_count = 0;
+  int o_count = 0, o_terminal_count = 0, other_count = 0;
 
   auto const neighbors = AtomNeighbors(obj, atm);
 
@@ -71,11 +72,17 @@ static bool isCarboxylateOrPhosphateOxygen(ObjectMolecule * obj, int atm) {
   // iterate over neighbors of center atom
   for (auto const& item : AtomNeighbors(obj, atm)) {
     AtomInfoType const* neighbor = obj->AtomInfo.data() + item.atm;
-    if (neighbor->protons == cAN_O)
+    if (neighbor->protons == cAN_O) {
       ++o_count;
-    else
+      if (AtomNeighbors(obj, item.atm).size() == 1)
+        ++o_terminal_count;
+    } else {
       ++other_count;
+    }
   }
+
+  if (o_terminal_count < 2)
+    return false;
 
   // carboxylate
   if (ai->protons == cAN_C)

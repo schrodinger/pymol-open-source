@@ -667,3 +667,22 @@ def test_png_size_before_redraw_updates_scene(tmp_path):
     gl_count = _count_molecule_pixels(gl_png)
     assert gl_count == pytest.approx(ray_count, rel=0.2)
     assert _count_molecule_pixels(hidden_png) == 0
+
+
+@test_utils.requires_version("3.2")
+def test_mol2_carboxyl_oxygen_types():
+    """Test that O.co2 is only used for carboxylates, not for esters or acids"""
+    cmd.fragment("glu", "carboxylate")
+    cmd.fragment("gluh", "acid")
+    cmd.fragment("glu", "ester")
+    cmd.alter("ester and name OE2", "formal_charge = 0")
+    cmd.edit("ester and name OE2")
+    cmd.attach("C", 4, 4, "CM")
+
+    def carboxyl_types(name):
+        atoms = [line.split() for line in cmd.get_str("mol2", name).splitlines()]
+        return {a[1]: a[5] for a in atoms if a[1:2] in (["OE1"], ["OE2"])}
+
+    assert carboxyl_types("carboxylate") == {"OE1": "O.co2", "OE2": "O.co2"}
+    assert carboxyl_types("acid") == {"OE1": "O.2", "OE2": "O.3"}
+    assert carboxyl_types("ester") == {"OE1": "O.2", "OE2": "O.3"}
