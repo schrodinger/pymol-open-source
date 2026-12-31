@@ -82,6 +82,22 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 namespace {
 
+    /*
+     * ASCII character classification. Unlike the <cctype> functions, these
+     * accept negative values (non-ASCII bytes where char is signed) and do not
+     * depend on the locale. On macOS, ::isspace(0xA0) is true in UTF-8 locales,
+     * which would split multi-byte characters.
+     */
+    inline bool ascii_isspace(int c) {
+      return c == ' ' || (c >= '\t' && c <= '\r');
+    }
+    inline bool ascii_isalpha(int c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+    inline bool ascii_isprint(int c) {
+      return c >= 0x20 && c < 0x7f;
+    }
+
     /*!
      * \brief Takes a stream and returns maestro tokens.
      * This tokenizer is built on streams and uses a small, tight
@@ -105,8 +121,13 @@ namespace {
         CONTINUEOTHER  // 9
       } action_t;
 
-      //! \brief The current character
-      char m_c;
+      //! \brief The current character, or EOF
+      /*!
+      * Must be int and not char. Where char is unsigned, EOF would become 255
+      * and never compare equal to EOF. Where it is signed, a 0xFF byte would
+      * be mistaken for EOF.
+      */
+      int m_c;
 
       //! \brief the stream for the file we're parsing
       std::ifstream &m_input;
@@ -129,17 +150,17 @@ namespace {
       //! \brief Get current character
       /*!
       * Returns the current character in the file
-      * @return current char
+      * @return current char, or EOF
       */
-      inline char peek() { return m_c; }
+      inline int peek() { return m_c; }
 
       //! \brief Read a new character
       /*!
       * Read into the current character and update line
       * and point information.
-      * @return (new) current char
+      * @return (new) current char, or EOF
       */
-      inline char read() {
+      inline int read() {
         m_c = m_input.get();
         if (m_c == '\n') m_line++;
         return m_c;
@@ -151,7 +172,7 @@ namespace {
       * this test to short-circuit the tokenizer when at
       * [, ], {, or }.
       */
-      static bool issingle(char c) {
+      static bool issingle(int c) {
         return (c == '[' || c == ']' || c == '{' || c == '}');
       }
 
@@ -245,8 +266,7 @@ const char * Tokenizer::token(bool ignore_single) {
   m_isfresh = true;
   
   unsigned state = SKIPWHITE;
-  char c = peek();
-  bool good = false;
+  int c = peek();
   ssize_t diff;
   while(state != DONE && c != std::char_traits<char>::eof()) {
     // make sure we have space in m_token for 2 more characters
@@ -262,7 +282,7 @@ const char * Tokenizer::token(bool ignore_single) {
       // Skip whitespace and see if its a token or a
       // comment
       // -----------------------------------------------
-      if (::isspace(c)) {
+      if (ascii_isspace(c)) {
         c = read();
       } else if (c == '#') {
         state = INCOMMENT;
@@ -296,7 +316,6 @@ const char * Tokenizer::token(bool ignore_single) {
       }
       break;
     case SINGLECHAR:
-      good = true;
       m_tokenline = m_line;
       *ptr++ = c;
       *ptr++ = '\0';
@@ -304,7 +323,6 @@ const char * Tokenizer::token(bool ignore_single) {
       state = DONE;
       break;
     case STARTSTRING:
-      good = true;
       m_tokenline = m_line;
       *ptr++ = c;
       read(); // Skip opening quote
@@ -329,13 +347,12 @@ const char * Tokenizer::token(bool ignore_single) {
       c = read();
       break;
     case STARTOTHER:
-      good = true;
       m_tokenline = m_line;
       state = CONTINUEOTHER;
       break;
     case CONTINUEOTHER:
       if (ignore_single) {
-        if (isspace(c) || c == '\n') {
+        if (ascii_isspace(c)) {
           *ptr++ = '\0';
           state = DONE;
         } else {
@@ -343,7 +360,7 @@ const char * Tokenizer::token(bool ignore_single) {
           c = read();
         }
       } else {
-        if (issingle(c) || isspace(c) || c == '#' || c == '"') {
+        if (issingle(c) || ascii_isspace(c) || c == '#' || c == '"') {
           *ptr++ = '\0';
           state = DONE;
         } else {
@@ -356,9 +373,12 @@ const char * Tokenizer::token(bool ignore_single) {
   }
   
   // -----------------------------------------------
-  // Maybe we just read trailing whitespace...
+  // End of file, either in trailing whitespace (empty
+  // token) or in the middle of a token. The DONE
+  // transitions have already terminated the token, and
+  // ptr may then be one past the end of the buffer.
   // -----------------------------------------------
-  if (!good) *m_token = '\0';
+  if (state != DONE) *ptr = '\0';
   
   return m_token;
 }
@@ -392,7 +412,7 @@ Tokenizer::predict(const char * match) {
   if (strcmp(match, "") && strcmp(tok, match)) {
     std::stringstream str;
     str << "Line " <<line()<< " predicted '" <<std::string(match)<< "' have '"
-        << (isprint(tok[0])?tok:"<unprintable>")
+        << (ascii_isprint(tok[0])?tok:"<unprintable>")
         << "'" << std::endl;
     throw std::runtime_error(str.str());
   }
@@ -406,7 +426,7 @@ Tokenizer::predict_value() {
     if ( (tok[0] == '\0') || (strcmp(tok,":::") == 0) || (strcmp(tok,"}") == 0)) {
         std::stringstream str;
         str << "Line " << line() << " predicted a value token, but I have a '"
-            << (isprint(tok[0])?tok:"<unprintable>")
+            << (ascii_isprint(tok[0])?tok:"<unprintable>")
             << "'" << std::endl;
         throw std::runtime_error(str.str());
     }
@@ -663,8 +683,8 @@ namespace {
   void strip_whitespace(char *buf) {
     if (!buf) return;
     char *ptr = buf;
-    while (isspace(*ptr)) ++ptr;
-    while (*ptr && !isspace(*ptr)) {
+    while (ascii_isspace(*ptr)) ++ptr;
+    while (*ptr && !ascii_isspace(*ptr)) {
       *buf++ = *ptr++;
     }
     *buf='\0';
@@ -877,7 +897,7 @@ namespace {
       // if we didn't get an atom name, try to get one from the atomic number.
       bool bad_name=true;
       for (const char *p=a.name; *p; ++p) {
-        if (!isspace(*p)) {
+        if (!ascii_isspace(*p)) {
           bad_name = false;
           break;
         }
@@ -1209,7 +1229,7 @@ namespace {
 
   void
   check_name(const Tokenizer& tokenizer,const std::string& name) {
-    if (name.size() > 0 && !(isalpha(name[0]) || name[0] == '_')) {
+    if (name.size() > 0 && !(ascii_isalpha(name[0]) || name[0] == '_')) {
       std::stringstream str;
       str << "Line " << tokenizer.line() << " predicted a block name have " << name << std::endl;
       throw std::runtime_error(str.str());
@@ -1311,11 +1331,11 @@ namespace {
     // Check for non-printable characters and "
     for(std::string::iterator p=raw.begin(), en=raw.end();
         p != en; ++p) {
-      if (isspace(*p) || !isprint(*p) || *p == '"' || *p == '<' || *p == '\\') {
+      if (ascii_isspace(*p) || !ascii_isprint(*p) || *p == '"' || *p == '<' || *p == '\\') {
         std::string escaped(raw.begin(),p);
         for(;p!=en;++p) {
           // We only support space and tab
-          if (isspace(*p) && !(*p == ' ' || *p == '\t')) {
+          if (ascii_isspace(*p) && !(*p == ' ' || *p == '\t')) {
             throw std::invalid_argument("unprintable whitespace in '" + raw + '\'');
           }
 
