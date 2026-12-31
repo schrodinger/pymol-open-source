@@ -505,3 +505,199 @@ def test_attach_nuc_acid_extend_empty_chain():
 
     editor.attach_nuc_acid("sele", "utp", "RNA", dbl_helix=False)
     assert cmd.count_atoms(obj) > initial_count
+
+
+def _load_c_terminus():
+    """Load the last two residues of a deposited structure which has an OXT."""
+    cmd.load(test_utils.datafile("1rx1.pdb"), "m1")
+    cmd.remove("not (polymer and resi 158-159)")
+    assert cmd.count_atoms("name OXT and neighbor (resi 159 and name C)") == 1
+
+
+def _neighbor_names(selection):
+    return sorted(a.name for a in cmd.get_model(f"neighbor ({selection})").atom)
+
+
+@pytest.mark.parametrize("amino_acid", ["nme", "nhh", "ala"])
+def test_attach_amino_acid_replaces_oxt(amino_acid):
+    """A deposited C-terminus can be extended, replacing its OXT (GH #430)."""
+    from pymol import editor
+
+    _load_c_terminus()
+    oxt = cmd.get_coords("name OXT")[0]
+
+    editor.attach_amino_acid("last name C", amino_acid)
+
+    assert cmd.count_atoms("name OXT") == 0
+    assert _neighbor_names("resi 159 and name C") == ["CA", "N", "O"]
+    assert cmd.get_distance(
+        "resi 159 and name C", "resi 160 and name N") == pytest.approx(1.29, abs=0.01)
+    # the new nitrogen takes the place of the replaced oxygen
+    assert cmd.get_coords("resi 160 and name N")[0] == pytest.approx(oxt, abs=0.3)
+    assert not [n for n in cmd.get_names("all") if n.startswith("_tmp_editor")]
+
+
+def test_attach_amino_acid_replaces_protonated_oxt():
+    """The hydrogen of a protonated OXT must not be left behind."""
+    from pymol import editor
+
+    _load_c_terminus()
+    cmd.alter("name OXT", "formal_charge=0")
+    cmd.set_geometry("name OXT", 4, 2)
+    cmd.h_add("name OXT")
+    assert cmd.count_atoms("hydro and neighbor name OXT") == 1
+
+    editor.attach_amino_acid("last name C", "nme", hydro=1)
+
+    assert cmd.count_atoms("name OXT") == 0
+    assert cmd.count_atoms("hydro and not bound_to all") == 0
+
+
+def test_attach_amino_acid_replaces_oxt_not_in_first_state():
+    """The C-terminus may only have coordinates in a later state."""
+    from pymol import editor
+
+    _load_c_terminus()
+    cmd.create("m2", "m1 and resi 158", 1, 1, discrete=1)
+    cmd.create("m2", "m1", 1, 2, discrete=1)
+    cmd.delete("m1")
+
+    editor.attach_amino_acid("last name C", "nme")
+
+    assert cmd.count_atoms("name OXT") == 0
+    assert cmd.count_atoms("resi 160 and name N and state 2") == 1
+    assert not [n for n in cmd.get_names("all") if n.startswith("_tmp_editor")]
+
+
+def test_attach_amino_acid_replaces_oxt_unknown_residue():
+    """The new residue is in plane, even if C=O was loaded as a single bond."""
+    from pymol import editor
+
+    _load_c_terminus()
+    cmd.alter("resi 159", "resn='XYZ'")
+    pdbstr = cmd.get_pdbstr("m1")
+    cmd.delete("m1")
+    cmd.read_pdbstr(pdbstr, "m1")
+
+    editor.attach_amino_acid("last name C", "nme")
+
+    assert cmd.count_atoms("name OXT") == 0
+    improper = cmd.get_dihedral(
+        "resi 159 and name CA", "resi 159 and name C",
+        "resi 159 and name O", "resi 160 and name N")
+    assert abs(improper) == pytest.approx(180, abs=2)
+
+
+def test_attach_amino_acid_replaces_oxt_without_coordinates():
+    """The OXT may not have coordinates in any state."""
+    from pymol import editor
+
+    _load_c_terminus()
+    cmd.create("m2", "m1", 1, 1)
+    cmd.create("m2", "m1 and not name OXT", 1, 2)
+    cmd.delete("m1")
+    cmd.delete_states("m2", "1")
+    assert cmd.count_atoms("name OXT") == 1
+    assert cmd.count_atoms("name OXT and present") == 0
+
+    editor.attach_amino_acid("last (resi 159 and name C)", "nme")
+
+    assert cmd.count_atoms("name OXT") == 0
+    assert _neighbor_names("resi 159 and name C") == ["CA", "N", "O"]
+
+
+def test_attach_amino_acid_keeps_ester_oxt():
+    """An OXT which is bonded to another carbon is not terminal."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+    cmd.pseudoatom("methyl", name="CM", elem="C", pos=[9.8, 36.3, 24.4])
+    cmd.create("m2", "m1 or methyl")
+    cmd.delete("m1 methyl")
+    cmd.bond("name OXT", "name CM")
+    n_atom = cmd.count_atoms()
+
+    with pytest.raises(CmdException):
+        editor.attach_amino_acid("last (resi 159 and name C)", "nme")
+
+    assert cmd.count_atoms() == n_atom
+    assert _neighbor_names("name OXT") == ["C", "CM"]
+
+
+@pytest.mark.parametrize("command", ["fuse", "set_geometry"])
+def test_attach_amino_acid_keeps_oxt_on_failure(monkeypatch, command):
+    """If attaching fails, then the OXT and its bond are kept."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+    cmd.valence(2, "resi 159 and name C", "name OXT")
+    n_atom = cmd.count_atoms()
+    original = getattr(cmd, command)
+
+    def failing(*args, **kwargs):
+        # only fail for the C-terminal carbon, not for the new residue
+        if editor.tmp_connect in args:
+            raise CmdException("command failed")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cmd, command, failing)
+    with pytest.raises(CmdException, match="command failed"):
+        editor.attach_amino_acid("last name C", "nme")
+
+    assert cmd.count_atoms() == n_atom
+    bonds = cmd.get_model("(resi 159 and name C) or name OXT").bond
+    assert [b.order for b in bonds] == [2]
+
+
+def test_attach_amino_acid_mid_chain_fails():
+    """A carbon which is already part of a peptide bond can't be extended."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+    n_atom = cmd.count_atoms()
+
+    with pytest.raises(CmdException):
+        editor.attach_amino_acid("resi 158 and name C", "nme")
+
+    assert cmd.count_atoms() == n_atom
+    assert cmd.count_atoms("name OXT") == 1
+
+
+def _tmp_editor_names():
+    return [n for n in cmd.get_names("all") if n.startswith("_tmp_editor")]
+
+
+def test_attach_amino_acid_invalid_fragment_cleans_up():
+    """No temporary selections are left behind if the fragment can't load."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+    n_atom = cmd.count_atoms()
+
+    with pytest.raises(CmdException):
+        editor.attach_amino_acid("last name C", "nosuchfragment")
+
+    assert _tmp_editor_names() == []
+    assert cmd.count_atoms() == n_atom
+
+
+@pytest.mark.parametrize("terminus, amino_acid", [
+    ("last name C", "nme"),
+    ("first name N", "ace"),
+])
+def test_attach_amino_acid_late_failure_cleans_up(
+        monkeypatch, terminus, amino_acid):
+    """The temporary fragment is removed if a step after fusing fails."""
+    from pymol import CmdException, editor
+
+    _load_c_terminus()
+
+    def failing_set_dihedral(*args, **kwargs):
+        raise CmdException("set_dihedral failed")
+
+    monkeypatch.setattr(cmd, "set_dihedral", failing_set_dihedral)
+    with pytest.raises(CmdException, match="set_dihedral failed"):
+        editor.attach_amino_acid(terminus, amino_acid)
+
+    assert _tmp_editor_names() == []
+    assert cmd.get_object_list() == ["m1"]
