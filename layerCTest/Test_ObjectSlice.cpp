@@ -4,6 +4,8 @@
 
 #include "Test.h"
 
+#include <catch2/catch_approx.hpp>
+
 #include "Executive.h"
 #include "ObjectMap.h"
 #include "ObjectSlice.h"
@@ -84,7 +86,7 @@ TEST_CASE("Slice of a normal map samples on slice_grid", "[ObjectSlice]")
   // samples are on the map boundary and may be rounded to either side.
   CHECK(std::abs(1 + state.max[0] - state.min[0] - 301) <= 2);
   CHECK(std::abs(1 + state.max[1] - state.min[1] - 201) <= 2);
-  CHECK(state.points[1].x - state.points[0].x == Approx(0.3f).epsilon(1e-3));
+  CHECK(state.points[1].x - state.points[0].x == Catch::Approx(0.3f).epsilon(1e-3));
 }
 
 TEST_CASE("Slice of a physically large map has a bounded grid", "[ObjectSlice]")

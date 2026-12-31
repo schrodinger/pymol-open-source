@@ -387,6 +387,7 @@ class build_ext_pymol(build_ext):
         all_comp_args = "".join(f"{arg};" for arg in ext.extra_compile_args)
         all_lib_dirs = concat_paths(ext.library_dirs)
         all_inc_dirs = concat_paths(ext.include_dirs)
+        all_prefix_paths = concat_paths(prefix_path)
 
         lib_mode = "RUNTIME" if WIN else "LIBRARY"
 
@@ -396,6 +397,7 @@ class build_ext_pymol(build_ext):
             f"-DTARGET_NAME={target_name}",
             f"-DCMAKE_{lib_mode}_OUTPUT_DIRECTORY={lib_output_dir}",
             f"-DCMAKE_BUILD_TYPE={config}",
+            f"-DCMAKE_PREFIX_PATH={all_prefix_paths}",
             f"-DALL_INC_DIR={all_inc_dirs}",
             f"-DALL_SRC={all_src}",
             f"-DALL_DEF={all_defs}",
