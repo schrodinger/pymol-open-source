@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include <catch2/catch_approx.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "Matrix.h"

@@ -1,5 +1,7 @@
 #include "Test.h"
 
+#include <catch2/catch_approx.hpp>
+
 #include "Crystal.h"
 #include "Vector.h"
 

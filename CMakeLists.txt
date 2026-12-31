@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.14)
 
 project(${TARGET_NAME})
 
@@ -29,3 +29,30 @@ target_link_libraries(${TARGET_NAME}
 )
 
 target_compile_definitions(${TARGET_NAME} PUBLIC ${ALL_DEF})
+
+# C++ tests (setup.py --testing)
+if("_PYMOL_CTEST" IN_LIST ALL_DEF)
+    # Static Catch2 packages on Linux are typically not built with -fPIC (e.g.
+    # on Debian and Ubuntu) and can't be linked into a Python module, so only
+    # use an installed Catch2 there if it's a shared library.
+    if(UNIX AND NOT APPLE)
+        find_library(CATCH2_SHARED_LIBRARY libCatch2.so)
+    endif()
+
+    if(APPLE OR WIN32 OR CATCH2_SHARED_LIBRARY)
+        find_package(Catch2 3 CONFIG QUIET)
+    endif()
+
+    if(NOT Catch2_FOUND)
+        include(FetchContent)
+        set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+        set(CMAKE_CXX_STANDARD 17)
+        FetchContent_Declare(Catch2
+            GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+            GIT_TAG 08092139210881f01a34e60c5f2fd6afa0ea4024 # v3.16.1
+        )
+        FetchContent_MakeAvailable(Catch2)
+    endif()
+
+    target_link_libraries(${TARGET_NAME} Catch2::Catch2)
+endif()
