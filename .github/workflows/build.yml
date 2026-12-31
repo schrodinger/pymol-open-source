@@ -36,6 +36,9 @@ jobs:
       run: |
         git clone --depth 1 https://github.com/rcsb/mmtf-cpp.git
         cp -R mmtf-cpp/include/* include/
+        # Ubuntu >= 24.04 only packages Catch2 v3, the C++ tests need v2
+        curl -fL --create-dirs -o include/catch2/catch.hpp \
+            https://github.com/catchorg/Catch2/releases/download/v2.13.10/catch.hpp
 
     - name: Build
       run: |
