@@ -25,6 +25,7 @@ uniform vec2 screenSize;
 uniform float screenOriginVertexScale;
 uniform float antialiasedLines;
 uniform float textureToLabelSize;
+uniform float fontPixelScale;
 uniform float front;
 uniform float clipRange;
 
@@ -230,8 +231,8 @@ void drawLineAsGeometryWithOffsets(vec4 pt1, vec4 pt2, float topext, float botto
 	vec4 pt1E = pt1;
 	vec4 pt2E = pt2;
 	vec3 diffV = pt1E.xyz - pt2E.xyz;
-	vec2 linev = vec2(a_con_widthIn[0] * normalize(diffV).xy) / screenSize;
-	vec2 dirv = vec2((a_con_widthIn[0]*normalize(cross(diffV, vec3(0.,0.,1.)).xy)))/screenSize;
+	vec2 linev = vec2((a_con_widthIn[0] * fontPixelScale) * normalize(diffV).xy) / screenSize;
+	vec2 dirv = vec2(((a_con_widthIn[0] * fontPixelScale)*normalize(cross(diffV, vec3(0.,0.,1.)).xy)))/screenSize;
 	pt1E.xy = pt1.xy + dirv + topext * linev;
 	gl_Position = pt1E;
 	setBG(); EmitVertex();
@@ -263,9 +264,12 @@ void main()
 	float negLabelSize = step(textureToLabelSize, 0.);
 	float textureToLabelSizeA = abs(textureToLabelSize);
 	float extLength = (1.-negLabelSize) * a_rel_ext_lengthIn[0] + negLabelSize * (-a_rel_ext_lengthIn[0]/(screenOriginVertexScale*2.) );
-	vec2 textSize = a_textSizeIn[0] / textureToLabelSizeA;
+	// Angstrom-sized labels already scale with the upscaled render's vertex scale
+	float pixelScale = mix(fontPixelScale, 1., negLabelSize);
+	vec2 textSize = a_textSizeIn[0] * pixelScale / textureToLabelSizeA;
+	float connectorWidth = a_con_widthIn[0] * fontPixelScale;
 	connector_mode_2_4 = connector_mode_2 + connector_mode_4;
-	calculatePreConnectorInfo(a_center[0], a_target[0], textSize, a_indentFactorIn[0], a_screenWorldOffsetIn[0], transformedCenter, transformedTarget, textSizeInScreen, offset, drawVector, doNotDraw, a_relative_modeIn[0], isProjected, zValue, a_con_widthIn[0], zTarget);
+	calculatePreConnectorInfo(a_center[0], a_target[0], textSize, a_indentFactorIn[0], a_screenWorldOffsetIn[0], transformedCenter, transformedTarget, textSizeInScreen, offset, drawVector, doNotDraw, a_relative_modeIn[0], isProjected, zValue, connectorWidth, zTarget);
 	vec4 endpointOnBBX, endpointExtendedOffBBX;
 	calculateConnectorInfo(a_center[0], textSizeInScreen, textSize, drawVector, offset, fog, transformedCenter, transformedTarget, endpointOnBBX, endpointExtendedOffBBX, connector_mode_0, connector_mode_1, connector_mode_2, connector_mode_3, connector_mode_4, extLength, isProjected, zValue);
 	NORMAL = vec3(0.,0.,1.);
@@ -303,7 +307,7 @@ void main()
 	if (drawBackgroundOutline + drawBackground > 0.){
 		if (drawBackground > 0.){
                    if (drawBackgroundOutline > 0.){
-			vec2 lineWidth = a_con_widthIn[0] / (screenSize);
+			vec2 lineWidth = connectorWidth / (screenSize);
 			vec4 upperLeftM = upperLeft + vec4(lineWidth.x, -lineWidth.y, 0., 0.),
 			upperRightM = upperRight + vec4(-lineWidth.x, -lineWidth.y, 0., 0.),
 			lowerLeftM = lowerLeft + vec4(lineWidth.x, lineWidth.y, 0., 0.),
@@ -335,12 +339,12 @@ void main()
 	if (drawConnector > 0 && doNotDraw == 0.){
 		COLOR = COLORIn[0];
 		float aa = min(1., 2./a_con_widthIn[0]);
-		float widthAdjustment = aa * a_con_widthIn[0];
-		float adjLineWidth = antialiasedLines * widthAdjustment + a_con_widthIn[0];
+		float widthAdjustment = aa * connectorWidth;
+		float adjLineWidth = antialiasedLines * widthAdjustment + connectorWidth;
 		if (connector_mode_2_4 > 0.){
 			// create 2 lines, between transformedTarget -> endpointExtendedOffBBX, and endpointExtendedOffBBX -> endpointOnBBX
 			vec2 dirv1, dirv2;
-			drawLineAsGeometry(endpointExtendedOffBBX, endpointOnBBX, dirv2, a_con_widthIn[0], 0);
+			drawLineAsGeometry(endpointExtendedOffBBX, endpointOnBBX, dirv2, connectorWidth, 0);
 			drawLineAsGeometry(transformedTarget, endpointExtendedOffBBX, dirv1, adjLineWidth, aa);
 			float norder = step(0., cross(vec3(dirv1.x, dirv1.y, 0.), vec3(dirv2.x, dirv2.y, 0.)).z);
 			// need to draw 'fan' that creates a curved elbow between the lines

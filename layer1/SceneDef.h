@@ -87,6 +87,8 @@ class CScene : public Block {
   float PmvMatrix[16]{};
   float Scale{1.0F};
   int Width{640}, Height{480};
+  int FontPixelScale{1}; ///< Label pixel-size multiplier for the current
+                         ///< render; set by SceneMakeSizedImage on AA upscale.
   int Button{};
   int LastX{}, LastY{};
   int StartX{}, StartY{};

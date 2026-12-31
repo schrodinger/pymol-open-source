@@ -22,6 +22,7 @@ uniform float screenOriginVertexScale;
 
 uniform float scaleByVertexScale;
 uniform float labelTextureSize;
+uniform float fontPixelScale;
 varying float fog;
 
 uniform float front;
@@ -77,7 +78,9 @@ void main()
 
   transformedPosition.z = (1.-zTarget) * ((isProjected * transformedPositionZ.z) + (1.-isProjected) * convertNormalZToScreenZ(attr_worldpos.z)) + zTarget * targetPosition.z;
 
-  transformedPosition.xy += attr_screenoffset.xy * 2./(screenSize.xy*screenVertexScale);
+  // Angstrom-sized glyphs already scale with the upscaled render's vertex scale
+  float pixelScale = mix(fontPixelScale, 1., scaleByVertexScale);
+  transformedPosition.xy += attr_screenoffset.xy * pixelScale * 2./(screenSize.xy*screenVertexScale);
 
   transformedPosition.w = 1.;
   gl_Position = transformedPosition;
